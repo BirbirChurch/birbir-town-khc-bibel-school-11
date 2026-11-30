@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { UserPlus, Edit3, X } from 'lucide-react';
+import { UserPlus, Edit3, X, Mail, Phone } from 'lucide-react';
 import { ProgramType, Student } from '../types.ts';
 import { useLanguage, formatProgram, formatGender, formatYearLevel } from '../utils/i18n.tsx';
 
@@ -30,6 +30,8 @@ export const StudentModal: React.FC<StudentModalProps> = ({
   const [degreeTrack, setDegreeTrack] = useState<'2_YEAR' | '3_YEAR'>(studentToEdit?.degreeTrack || '3_YEAR');
   const [priorDiploma, setPriorDiploma] = useState(studentToEdit?.priorDiploma || false);
   const [graduationStatus, setGraduationStatus] = useState<'ACTIVE' | 'CANDIDATE' | 'GRADUATED'>(studentToEdit?.graduationStatus || 'ACTIVE');
+  const [email, setEmail] = useState(studentToEdit?.email || '');
+  const [phone, setPhone] = useState(studentToEdit?.phone || '');
 
   useEffect(() => {
     if (studentToEdit) {
@@ -42,6 +44,8 @@ export const StudentModal: React.FC<StudentModalProps> = ({
       setDegreeTrack(studentToEdit.degreeTrack || '3_YEAR');
       setPriorDiploma(studentToEdit.priorDiploma || false);
       setGraduationStatus(studentToEdit.graduationStatus || 'ACTIVE');
+      setEmail(studentToEdit.email || '');
+      setPhone(studentToEdit.phone || '');
     }
   }, [studentToEdit]);
 
@@ -68,6 +72,13 @@ export const StudentModal: React.FC<StudentModalProps> = ({
       return;
     }
 
+    const cleanEmail = email.trim();
+    const cleanPhone = phone.trim();
+    if (cleanEmail && !/^[^\s@<>()[\]\\,;:\s@"]+@(?:[a-zA-Z0-9-]+\.)+[a-zA-Z]{2,}$/.test(cleanEmail)) {
+      showNotify(t('እባክዎ ትክክለኛ የኢሜይል አድራሻ ያስገቡ!', 'Please enter a valid email address!'), 'error');
+      return;
+    }
+
     onSave({
       ...(studentToEdit || {}),
       uid: targetUid,
@@ -79,7 +90,9 @@ export const StudentModal: React.FC<StudentModalProps> = ({
       currentStudyYear,
       degreeTrack: program === 'Degree' ? degreeTrack : undefined,
       priorDiploma: program === 'Degree' ? priorDiploma : false,
-      graduationStatus
+      graduationStatus,
+      email: cleanEmail || undefined,
+      phone: cleanPhone || undefined
     });
   };
 
@@ -230,6 +243,39 @@ export const StudentModal: React.FC<StudentModalProps> = ({
                 <option value="CANDIDATE">{t('ተማራቂ (Graduation Candidate)', 'Graduating Candidate')}</option>
                 <option value="GRADUATED">{t('የተመረቀ (Graduated)', 'Graduated')}</option>
               </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 bg-emerald-50/60 border border-emerald-200/80 rounded-2xl">
+            <div>
+              <label className="font-bold text-emerald-950 mb-1 flex items-center gap-1.5">
+                <Mail className="w-3.5 h-3.5 text-emerald-700" />
+                <span>{t('የተማሪ ኢሜይል (Email)', 'Student Email')}</span>
+              </label>
+              <input
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="student@example.com"
+                className="w-full p-2.5 border rounded-xl bg-white border-emerald-300/80 focus:ring-2 focus:ring-emerald-700 font-medium"
+              />
+              <p className="text-[10px] text-emerald-800/80 mt-1">
+                {t('መረጃዎችን በቀጥታ ለመላክ ያገለግላል', 'Used to send official school info directly')}
+              </p>
+            </div>
+
+            <div>
+              <label className="font-bold text-emerald-950 mb-1 flex items-center gap-1.5">
+                <Phone className="w-3.5 h-3.5 text-emerald-700" />
+                <span>{t('ስልክ ቁጥር (አማራጭ)', 'Phone (Optional)')}</span>
+              </label>
+              <input
+                type="tel"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                placeholder="09xxxxxxxx"
+                className="w-full p-2.5 border rounded-xl bg-white border-emerald-300/80 focus:ring-2 focus:ring-emerald-700 font-mono"
+              />
             </div>
           </div>
 

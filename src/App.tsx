@@ -34,9 +34,26 @@ import {
   generateStudentPasskey
 } from './data/initialData.ts';
 import { sortStudentsByAmharicName } from './utils/amharicSort.ts';
-import { Course, CurrentUser, FailedLoginAlert, FailedLoginReason, BlockedBrowserRecord, GradeBreakdown, OfficialSignaturesConfig, SemesterReleaseConfig, Student, SystemNotification, UserRole } from './types.ts';
+import { ActiveSessionRecord, Course, CurrentUser, FailedLoginAlert, FailedLoginReason, BlockedBrowserRecord, GradeBreakdown, OfficialSignaturesConfig, SemesterReleaseConfig, Student, SystemNotification, TeacherProfile, UserRole } from './types.ts';
 import { useLanguage, formatRole, formatCourseTitle, formatProgram } from './utils/i18n.tsx';
 import { Ban, Globe } from 'lucide-react';
+import { auth } from './firebase.ts';
+import {
+  resolveClientContext,
+  fetchAdminEmailStatus,
+  fetchAdminSmsStatus,
+  fetchAdminTelegramStatus,
+  dispatchAdminSecurityEmailNotification,
+  sendAdminTestEmail,
+  sendAdminTestSms,
+  sendAdminTestTelegram,
+  parseUserAgentDetails,
+  getTimezoneDetails,
+  ClientContextInfo,
+  EmailProviderStatus,
+  SmsProviderStatus,
+  TelegramProviderStatus
+} from './utils/clientContext.ts';
 
 import { generateInitialSampleGrades } from './utils/gradeCalculations.ts';
 import {
@@ -54,6 +71,7 @@ import {
   loadChurchLogoFromFirestore,
   syncOfficialConfigToFirestore,
   recordSecurityAlertToFirestore,
+  updateSecurityAlertEmailStatusInFirestore,
   markSecurityAlertReadInFirestore,
   markAllSecurityAlertsReadInFirestore,
   deleteSecurityAlertInFirestore,
@@ -63,8 +81,14 @@ import {
   deleteBlockedBrowserInFirestore,
   subscribeToMyBrowserBlockStatus,
   subscribeToAllBlockedBrowsers,
+  upsertActiveSessionToFirestore,
+  markActiveSessionEndedInFirestore,
+  deleteActiveSessionFromFirestore,
+  subscribeToActiveSessions,
   syncAutoBlockThresholdToFirestore,
   fetchAutoBlockThresholdFromFirestore,
+  upsertTeacherProfileToFirestore,
+  subscribeToTeacherProfiles,
   FirebaseConnectionReport
 } from './services/firebaseSync.ts';
 
@@ -461,6 +485,16 @@ export default function App() {
     }
   });
 
+  // Instructor Profiles (graduated school, qualification, email, academic docs)
+  const [teacherProfiles, setTeacherProfiles] = useState<TeacherProfile[]>(() => {
+    try {
+      const stored = localStorage.getItem('bk_teacher_profiles');
+      return stored ? JSON.parse(stored) : [];
+    } catch {
+      return [];
+    }
+  });
+
 
   // Toast notifications
   const [notifications, setNotifications] = useState<SystemNotification[]>([]);
@@ -482,6 +516,42 @@ export default function App() {
   // Browser-level link blocking state (allows Admin to disable / re-enable app link on offending browsers)
   const currentBrowserIdRef = useRef<string>(getOrCreateBrowserId());
   const currentBrowserId = currentBrowserIdRef.current;
+  const currentSessionId = `sess_${currentBrowserId}`.slice(0, 128);
+
+  const clientContextRef = useRef<ClientContextInfo | null>(null);
+  const myActiveSessionRef = useRef<ActiveSessionRecord | null>(null);
+  const notifiedActiveSessionKeysRef = useRef<Set<string>>(new Set());
+  const blockedAttemptReportedAtRef = useRef<number>(0);
+
+  const [activeSessions, setActiveSessions] = useState<ActiveSessionRecord[]>(() => {
+    try {
+      const stored = localStorage.getItem('bk_active_sessions');
+      return stored ? JSON.parse(stored) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const [emailProviderStatus, setEmailProviderStatus] = useState<EmailProviderStatus>({
+    configured: false,
+    provider: 'NONE',
+    targetEmail: 'gela.desta@gmail.com'
+  });
+
+  const [smsProviderStatus, setSmsProviderStatus] = useState<SmsProviderStatus>({
+    configured: false,
+    provider: 'NONE',
+    targetPhone: '+251925701628',
+    displayPhone: '0925701628'
+  });
+
+  const [telegramProviderStatus, setTelegramProviderStatus] = useState<TelegramProviderStatus>({
+    configured: false,
+    provider: 'NONE',
+    botTokenSet: false,
+    chatIdSet: false,
+    maskedChatId: ''
+  });
 
   const [myBrowserBlockRecord, setMyBrowserBlockRecord] = useState<BlockedBrowserRecord | null>(() => {
     try {
@@ -1186,6 +1256,18 @@ export default function App() {
       localStorage.setItem('bk_grades_cleared', 'true');
     } catch (_) {}
     await syncGradesToFirestore({});
+    dispatchSecurityEvent(
+      {
+        role: currentUser?.role || 'ADMIN',
+        attemptedTarget: `${currentUser?.name || 'Admin'} — Clear All Grades`,
+        reason: 'SUSPICIOUS_ACTIVITY',
+        maskedKey: 'BULK_CLEAR_GRADES',
+        email: currentUser?.email,
+        severity: 'CRITICAL',
+        summaryAm: `ማስጠንቀቂያ፦ ${currentUser?.name || 'Admin'} ሁሉንም የተማሪዎች ውጤት ባዶ አድርጓል (Clear All Grades)!`
+      },
+      false
+    );
     showNotification(
       t('ሁሉም የውጤት ማስገቢያ ቦታዎች ባዶ ሆነዋል! መምህራን አዲስ ውጤት መሙላት ይችላሉ።', 'All grade entries cleared! Instructors can enter new grades.'),
       'success'
@@ -1314,6 +1396,21 @@ export default function App() {
     } catch (_) {}
   }, [autoBlockThreshold]);
 
+  // Pre-warm device/location context on mount
+  useEffect(() => {
+    resolveClientContext()
+      .then((ctx) => {
+        clientContextRef.current = ctx;
+      })
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('bk_active_sessions', JSON.stringify(activeSessions));
+    } catch (_) {}
+  }, [activeSessions]);
+
   // Listen in real time whether THIS browser has had its link disabled or re-enabled by Admin
   useEffect(() => {
     const unsubMyBlock = subscribeToMyBrowserBlockStatus(currentBrowserId, (rec) => {
@@ -1339,19 +1436,277 @@ export default function App() {
     };
   }, [currentBrowserId]);
 
-  // If this browser is disabled while a non-Admin session is active, sign them out immediately
+  // Core security event logger + immediate gela.desta@gmail.com warning dispatcher
+  const dispatchSecurityEvent = React.useCallback(
+    (
+      attempt: {
+        role: UserRole;
+        attemptedTarget: string;
+        reason: FailedLoginReason;
+        maskedKey: string;
+        email?: string;
+        severity?: 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
+        summaryAm?: string;
+      },
+      countTowardsAutoBlock: boolean
+    ) => {
+      const now = Date.now();
+      const uaParsed = parseUserAgentDetails();
+      const tzFallback = getTimezoneDetails();
+      const cachedCtx = clientContextRef.current;
+
+      const resolvedDeviceInfo = cachedCtx?.deviceInfo || uaParsed.deviceInfo || getShortDeviceSummary();
+      const resolvedBrowserName = cachedCtx?.browserName || uaParsed.browserName;
+      const resolvedLocation = cachedCtx?.locationLabel || tzFallback.fallbackLabel;
+
+      const rememberedEmail = (() => {
+        if (attempt.email) return attempt.email.trim();
+        if (auth.currentUser?.email) return auth.currentUser.email;
+        try {
+          return localStorage.getItem('bk_last_login_email') || '';
+        } catch {
+          return '';
+        }
+      })();
+
+      let nextFailCount = consecutiveFailCountRef.current;
+      if (countTowardsAutoBlock) {
+        nextFailCount = consecutiveFailCountRef.current + 1;
+        consecutiveFailCountRef.current = nextFailCount;
+        try {
+          localStorage.setItem('bk_consecutive_fails', String(nextFailCount));
+        } catch (_) {}
+      }
+
+      const computedSeverity: 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL' =
+        attempt.severity ||
+        (attempt.role === 'ADMIN' ||
+        attempt.role === 'DEAN' ||
+        attempt.role === 'REGISTRAR' ||
+        attempt.reason === 'BLOCKED_BROWSER_ATTEMPT' ||
+        attempt.reason === 'BRUTE_FORCE_ATTEMPT' ||
+        attempt.reason === 'SUSPICIOUS_ACTIVITY' ||
+        nextFailCount >= 3
+          ? 'CRITICAL'
+          : attempt.reason === 'LOCKED_ACCOUNT' || attempt.reason === 'SYSTEM_LOCKED'
+          ? 'HIGH'
+          : 'MEDIUM');
+
+      const alertId = `sec_${now}_${Math.random().toString(36).slice(2, 8)}`;
+      const newAlert: FailedLoginAlert = {
+        id: alertId,
+        role: attempt.role,
+        attemptedTarget: attempt.attemptedTarget,
+        reason: attempt.reason,
+        maskedKey: attempt.maskedKey,
+        timestampIso: new Date(now).toISOString(),
+        timestampMs: now,
+        read: false,
+        deviceInfo: resolvedDeviceInfo,
+        browserId: currentBrowserId,
+        browserName: resolvedBrowserName,
+        locationLabel: resolvedLocation,
+        email: rememberedEmail || undefined,
+        severity: computedSeverity,
+        emailNotified: false,
+        emailTarget: 'gela.desta@gmail.com',
+        smsNotified: false,
+        smsTarget: '+251925701628',
+        telegramNotified: false,
+        telegramTarget: 'Telegram Admin'
+      };
+
+      setSecurityAlerts((prev) => [newAlert, ...prev].slice(0, 100));
+      void recordSecurityAlertToFirestore(newAlert);
+
+      // Enrich context if not cached yet, then dispatch Email, SMS & Telegram warnings
+      void (async () => {
+        const freshCtx = clientContextRef.current || (await resolveClientContext().catch(() => null));
+        if (freshCtx) clientContextRef.current = freshCtx;
+        const emailLocation = freshCtx?.locationLabel || resolvedLocation;
+        const emailBrowser = freshCtx?.deviceInfo || resolvedDeviceInfo;
+
+        const dispatchRes = await dispatchAdminSecurityEmailNotification({
+          severity: computedSeverity,
+          role: attempt.role,
+          reason: attempt.reason,
+          attemptedTarget: attempt.attemptedTarget,
+          maskedKey: attempt.maskedKey,
+          actorEmail: rememberedEmail || undefined,
+          browserName: emailBrowser,
+          deviceInfo: resolvedDeviceInfo,
+          browserId: currentBrowserId,
+          locationLabel: emailLocation,
+          timestampIso: newAlert.timestampIso,
+          summaryAm: attempt.summaryAm
+        });
+
+        const resolvedSmsStatus = dispatchRes.smsStatus || 'PENDING_CONFIG';
+        const resolvedSmsTarget = dispatchRes.targetPhone || '+251925701628';
+        const resolvedTgStatus = dispatchRes.telegramStatus || 'PENDING_CONFIG';
+        const resolvedTgTarget = dispatchRes.telegramTarget || 'Telegram Admin';
+
+        setSecurityAlerts((prev) =>
+          prev.map((a) =>
+            a.id === alertId
+              ? {
+                  ...a,
+                  locationLabel: emailLocation,
+                  emailNotified: dispatchRes.status === 'SENT',
+                  emailDispatchStatus: dispatchRes.status,
+                  emailTarget: dispatchRes.targetEmail || 'gela.desta@gmail.com',
+                  smsNotified: resolvedSmsStatus === 'SENT',
+                  smsDispatchStatus: resolvedSmsStatus,
+                  smsTarget: resolvedSmsTarget,
+                  telegramNotified: resolvedTgStatus === 'SENT',
+                  telegramDispatchStatus: resolvedTgStatus,
+                  telegramTarget: resolvedTgTarget
+                }
+              : a
+          )
+        );
+        void updateSecurityAlertEmailStatusInFirestore(
+          alertId,
+          dispatchRes.status,
+          dispatchRes.targetEmail || 'gela.desta@gmail.com',
+          {
+            status: resolvedSmsStatus,
+            targetPhone: resolvedSmsTarget
+          },
+          {
+            status: resolvedTgStatus,
+            target: resolvedTgTarget
+          }
+        );
+      })();
+
+      if (countTowardsAutoBlock) {
+        const threshold = autoBlockThresholdRef.current;
+        if (threshold > 0 && nextFailCount >= threshold && currentUser?.role !== 'ADMIN') {
+          const autoRecord: BlockedBrowserRecord = {
+            browserId: currentBrowserId,
+            blocked: true,
+            reason: `Auto-disabled after ${nextFailCount} failed attempts (${attempt.reason})`,
+            attemptedRole: attempt.role,
+            attemptedTarget: attempt.attemptedTarget,
+            deviceInfo: resolvedDeviceInfo,
+            blockedAtIso: new Date(now).toISOString(),
+            blockedAtMs: now,
+            blockedBy: 'AUTO_POLICY'
+          };
+          setMyBrowserBlockRecord(autoRecord);
+          try {
+            localStorage.setItem('bk_my_browser_blocked', JSON.stringify(autoRecord));
+          } catch (_) {}
+          setBlockedBrowsers((prev) => [
+            autoRecord,
+            ...prev.filter((b) => b.browserId !== currentBrowserId)
+          ]);
+          void setBrowserBlockStatusInFirestore(autoRecord);
+        }
+      }
+    },
+    [currentBrowserId, currentUser?.role]
+  );
+
+  // If this browser is disabled while a non-Admin session is active, sign them out & alert Admin + gela.desta@gmail.com
   useEffect(() => {
-    if (myBrowserBlockRecord?.blocked && currentUser && currentUser.role !== 'ADMIN') {
+    if (!myBrowserBlockRecord?.blocked) return;
+    if (currentUser && currentUser.role !== 'ADMIN') {
+      if (myActiveSessionRef.current) {
+        void markActiveSessionEndedInFirestore(myActiveSessionRef.current);
+        myActiveSessionRef.current = null;
+      }
       setCurrentUser(null);
     }
-  }, [myBrowserBlockRecord?.blocked, currentUser]);
+    if (currentUser?.role !== 'ADMIN' && Date.now() - blockedAttemptReportedAtRef.current > 5 * 60 * 1000) {
+      blockedAttemptReportedAtRef.current = Date.now();
+      dispatchSecurityEvent(
+        {
+          role: myBrowserBlockRecord.attemptedRole || 'STUDENT',
+          attemptedTarget: myBrowserBlockRecord.attemptedTarget || 'BLOCKED_BROWSER',
+          reason: 'BLOCKED_BROWSER_ATTEMPT',
+          maskedKey: 'BLOCKED_LINK',
+          severity: 'CRITICAL',
+          summaryAm: 'የታገደ ብሮዘር ወደ ሲስተሙ ለመግባት እንደገና ሞክሯል!'
+        },
+        false
+      );
+    }
+  }, [myBrowserBlockRecord?.blocked, currentUser, dispatchSecurityEvent]);
 
-  // Real-time Firestore subscription & Admin notifications for unauthorized login attempts + blocked browsers list
+  // Active User Session Tracking + Heartbeat (tracks WHO, LOCATION, BROWSER, EMAIL)
+  useEffect(() => {
+    if (!currentUser) return;
+    let cancelled = false;
+    const loginNow = Date.now();
+    const loginIso = new Date(loginNow).toISOString();
+
+    const syncSession = async (isInitial: boolean) => {
+      const ctx = clientContextRef.current || (await resolveClientContext());
+      if (cancelled) return;
+      clientContextRef.current = ctx;
+
+      const resolvedEmail = (() => {
+        if (currentUser.email) return currentUser.email.trim();
+        if (auth.currentUser?.email) return auth.currentUser.email;
+        try {
+          return localStorage.getItem('bk_last_login_email') || '';
+        } catch {
+          return '';
+        }
+      })();
+
+      const now = Date.now();
+      const record: ActiveSessionRecord = {
+        sessionId: currentSessionId,
+        role: currentUser.role,
+        userId: currentUser.id,
+        userName: currentUser.name,
+        program: currentUser.program,
+        email: resolvedEmail || undefined,
+        browserId: currentBrowserId,
+        browserName: ctx.browserName,
+        osName: ctx.osName,
+        deviceType: ctx.deviceType,
+        deviceInfo: ctx.deviceInfo,
+        locationLabel: ctx.locationLabel,
+        countryCode: ctx.countryCode || undefined,
+        timezone: ctx.timezone,
+        ipMasked: ctx.ipMasked,
+        active: true,
+        loginAtIso: isInitial ? loginIso : (myActiveSessionRef.current?.loginAtIso || loginIso),
+        loginAtMs: isInitial ? loginNow : (myActiveSessionRef.current?.loginAtMs || loginNow),
+        lastSeenIso: new Date(now).toISOString(),
+        lastSeenMs: now
+      };
+
+      myActiveSessionRef.current = record;
+      void upsertActiveSessionToFirestore(record);
+    };
+
+    void syncSession(true);
+    const heartbeatInterval = setInterval(() => {
+      void syncSession(false);
+    }, 60000);
+
+    return () => {
+      cancelled = true;
+      clearInterval(heartbeatInterval);
+    };
+  }, [currentUser, currentBrowserId, currentSessionId]);
+
+  // Real-time Firestore subscription & Admin notifications for active users, unauthorized login attempts, and blocked browsers
   useEffect(() => {
     if (currentUser?.role !== 'ADMIN') {
       notifiedAdminAlertIdsRef.current.clear();
+      notifiedActiveSessionKeysRef.current.clear();
       return;
     }
+
+    fetchAdminEmailStatus().then(setEmailProviderStatus).catch(() => {});
+    fetchAdminSmsStatus().then(setSmsProviderStatus).catch(() => {});
+    fetchAdminTelegramStatus().then(setTelegramProviderStatus).catch(() => {});
 
     // Immediate notice on Admin login if unread alerts already exist locally
     const unreadLocal = securityAlerts.filter((a) => !a.read);
@@ -1362,7 +1717,7 @@ export default function App() {
         const activeLang = latestLangRef.current;
         showNotification(
           activeLang === 'en'
-            ? `🚨 Security Alert: ${unseenOnLogin.length} fake/unauthorized login attempt(s) with invalid passkey detected!`
+            ? `🚨 Security Alert: ${unseenOnLogin.length} fake/unauthorized login attempt(s) detected!`
             : `🚨 የደህንነት ማስጠንቀቂያ፦ ${unseenOnLogin.length} ልክ ባልሆነ ሚስጥር ቁጥር በውሸት የመግባት ሙከራ ተመዝግቧል!`,
           'error'
         );
@@ -1392,8 +1747,8 @@ export default function App() {
         const roleLabel = formatRole(latest.role, activeLang);
         showNotification(
           activeLang === 'en'
-            ? `🚨 Security Alert: Unauthorized ${roleLabel} login attempt with invalid credentials (${latest.maskedKey})!`
-            : `🚨 ማስጠንቀቂያ፦ በውሸት (${roleLabel}) ልክ ባልሆነ ሚስጥር ቁጥር (${latest.maskedKey}) የመግባት ሙከራ ተደርጓል!`,
+            ? `🚨 Security Alert: ${roleLabel} failed/suspicious event (${latest.maskedKey}) from ${latest.locationLabel || 'Unknown'}!`
+            : `🚨 ማስጠንቀቂያ፦ በ${roleLabel} (${latest.locationLabel || 'ቦታ ያልታወቀ'}) አሳሳቢ/የተሳሳተ ሙከራ (${latest.maskedKey}) ተደርጓል!`,
           'error'
         );
       }
@@ -1403,11 +1758,41 @@ export default function App() {
       setBlockedBrowsers(remoteList);
     });
 
+    const unsubSessions = subscribeToActiveSessions((remoteSessions) => {
+      setActiveSessions(remoteSessions);
+      const now = Date.now();
+      remoteSessions.forEach((s) => {
+        const key = `${s.sessionId}_${s.loginAtMs}`;
+        const isLiveOther = s.active && s.sessionId !== currentSessionId && now - s.lastSeenMs < 5 * 60 * 1000;
+        if (isLiveOther && !notifiedActiveSessionKeysRef.current.has(key)) {
+          notifiedActiveSessionKeysRef.current.add(key);
+          const activeLang = latestLangRef.current;
+          const roleLabel = formatRole(s.role, activeLang);
+          const emailPart = s.email ? ` • ✉️ ${s.email}` : '';
+          showNotification(
+            activeLang === 'en'
+              ? `👤 Active User: ${s.userName} (${roleLabel}) • 📍 ${s.locationLabel} • 🌐 ${s.browserName}${emailPart}`
+              : `👤 በሲስተሙ ውስጥ ገብቷል፦ ${s.userName} (${roleLabel}) • 📍 ${s.locationLabel} • 🌐 ${s.browserName}${emailPart}`,
+            'info'
+          );
+        }
+      });
+    });
+
+    const unsubTeacherProfiles = subscribeToTeacherProfiles((remoteProfiles) => {
+      setTeacherProfiles(remoteProfiles);
+      try {
+        localStorage.setItem('bk_teacher_profiles', JSON.stringify(remoteProfiles));
+      } catch (_) {}
+    });
+
     return () => {
       unsubAlerts();
       unsubBlockedBrowsers();
+      unsubSessions();
+      unsubTeacherProfiles();
     };
-  }, [currentUser?.role]);
+  }, [currentUser?.role, currentSessionId]);
 
   const handleFailedLoginAttempt = React.useCallback(
     (attempt: {
@@ -1415,56 +1800,11 @@ export default function App() {
       attemptedTarget: string;
       reason: FailedLoginReason;
       maskedKey: string;
+      email?: string;
     }) => {
-      const now = Date.now();
-      const deviceSummary = getShortDeviceSummary();
-      const newAlert: FailedLoginAlert = {
-        id: `sec_${now}_${Math.random().toString(36).slice(2, 8)}`,
-        role: attempt.role,
-        attemptedTarget: attempt.attemptedTarget,
-        reason: attempt.reason,
-        maskedKey: attempt.maskedKey,
-        timestampIso: new Date(now).toISOString(),
-        timestampMs: now,
-        read: false,
-        deviceInfo: deviceSummary,
-        browserId: currentBrowserId
-      };
-      setSecurityAlerts((prev) => [newAlert, ...prev].slice(0, 100));
-      void recordSecurityAlertToFirestore(newAlert);
-
-      // Increment consecutive failures for auto-block policy (never auto-block while Admin is already logged in)
-      const nextFailCount = consecutiveFailCountRef.current + 1;
-      consecutiveFailCountRef.current = nextFailCount;
-      try {
-        localStorage.setItem('bk_consecutive_fails', String(nextFailCount));
-      } catch (_) {}
-
-      const threshold = autoBlockThresholdRef.current;
-      if (threshold > 0 && nextFailCount >= threshold && currentUser?.role !== 'ADMIN') {
-        const autoRecord: BlockedBrowserRecord = {
-          browserId: currentBrowserId,
-          blocked: true,
-          reason: `Auto-disabled after ${nextFailCount} failed attempts (${attempt.reason})`,
-          attemptedRole: attempt.role,
-          attemptedTarget: attempt.attemptedTarget,
-          deviceInfo: deviceSummary,
-          blockedAtIso: new Date(now).toISOString(),
-          blockedAtMs: now,
-          blockedBy: 'AUTO_POLICY'
-        };
-        setMyBrowserBlockRecord(autoRecord);
-        try {
-          localStorage.setItem('bk_my_browser_blocked', JSON.stringify(autoRecord));
-        } catch (_) {}
-        setBlockedBrowsers((prev) => [
-          autoRecord,
-          ...prev.filter((b) => b.browserId !== currentBrowserId)
-        ]);
-        void setBrowserBlockStatusInFirestore(autoRecord);
-      }
+      dispatchSecurityEvent(attempt, true);
     },
-    [currentBrowserId, currentUser?.role]
+    [dispatchSecurityEvent]
   );
 
   const handleMarkSecurityAlertRead = (id: string) => {
@@ -1528,6 +1868,149 @@ export default function App() {
       ),
       'warning'
     );
+  };
+
+  const handleBlockBrowserFromSession = (session: ActiveSessionRecord) => {
+    if (session.browserId === currentBrowserId) {
+      showNotification(
+        t('የእርስዎን የአድሚን አሳሽ ማገድ አይችሉም!', 'You cannot disable the link on your own active Admin browser!'),
+        'warning'
+      );
+      return;
+    }
+    const now = Date.now();
+    const rec: BlockedBrowserRecord = {
+      browserId: session.browserId,
+      blocked: true,
+      reason: `Disabled by Admin from Live User Monitor (${session.userName})`,
+      attemptedRole: session.role,
+      attemptedTarget: `${session.userId} — ${session.userName}`,
+      deviceInfo: session.deviceInfo || session.browserName,
+      blockedAtIso: new Date(now).toISOString(),
+      blockedAtMs: now,
+      blockedBy: 'ADMIN'
+    };
+    setBlockedBrowsers((prev) => [rec, ...prev.filter((b) => b.browserId !== session.browserId)]);
+    void setBrowserBlockStatusInFirestore(rec);
+    showNotification(
+      t(
+        `የ${session.userName} ብሮዘር (${session.browserName}) ሊንኩ እንዳይሰራ ተዘግቷል!`,
+        `Disabled app link on ${session.userName}'s browser (${session.browserName})!`
+      ),
+      'warning'
+    );
+  };
+
+  const handleDeleteActiveSession = (sessionId: string) => {
+    setActiveSessions((prev) => prev.filter((s) => s.sessionId !== sessionId));
+    void deleteActiveSessionFromFirestore(sessionId);
+    showNotification(t('የተጠቃሚው መዝገብ ተሰርዟል።', 'Session entry removed.'), 'info');
+  };
+
+  const handleSendTestAdminEmail = async () => {
+    showNotification(
+      t('ወደ gela.desta@gmail.com የሙከራ ማስጠንቀቂያ ኢሜይል በመላክ ላይ...', 'Sending test warning email to gela.desta@gmail.com...'),
+      'info'
+    );
+    const res = await sendAdminTestEmail();
+    const updatedStatus = await fetchAdminEmailStatus();
+    setEmailProviderStatus(updatedStatus);
+
+    if (res.delivered) {
+      showNotification(
+        t(
+          `✅ የሙከራ ማስጠንቀቂያ ኢሜይል ወደ ${res.targetEmail} በስኬት ተልኳል!`,
+          `✅ Test security email sent to ${res.targetEmail}!`
+        ),
+        'success'
+      );
+    } else if (res.status === 'PENDING_CONFIG') {
+      showNotification(
+        t(
+          '⚠️ ኢሜይል በራስ-ሰር ለመላክ በSettings → Secrets ውስጥ SMTP_USER እና SMTP_PASS (ወይም RESEND_API_KEY) ያስገቡ።',
+          '⚠️ To enable automatic background emails, set SMTP_USER & SMTP_PASS (or RESEND_API_KEY) in Settings → Secrets.'
+        ),
+        'warning'
+      );
+    } else {
+      showNotification(
+        t(`❌ የኢሜይል መላኪያ ስህተት፦ ${res.error || 'Failed'}`, `❌ Email error: ${res.error || 'Failed'}`),
+        'error'
+      );
+    }
+  };
+
+  const handleSendTestAdminSms = async () => {
+    showNotification(
+      t('ወደ 0925701628 የሙከራ የSMS ማስጠንቀቂያ መልዕክት በመላክ ላይ...', 'Sending test security SMS to 0925701628...'),
+      'info'
+    );
+    const res = await sendAdminTestSms();
+    const updatedStatus = await fetchAdminSmsStatus();
+    setSmsProviderStatus(updatedStatus);
+
+    if (res.delivered) {
+      showNotification(
+        t(
+          `✅ የሙከራ SMS ማስጠንቀቂያ ወደ ${res.displayPhone || '0925701628'} በስኬት ተልኳል!`,
+          `✅ Test security SMS sent to ${res.displayPhone || '0925701628'}!`
+        ),
+        'success'
+      );
+    } else if (res.status === 'PENDING_CONFIG') {
+      showNotification(
+        t(
+          '⚠️ SMS በራስ-ሰር ለመላክ በSettings → Secrets ውስጥ AFROMESSAGE_TOKEN (ወይም TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM_NUMBER) ያስገቡ።',
+          '⚠️ To enable automatic background SMS, add AFROMESSAGE_TOKEN (or TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM_NUMBER) in Settings → Secrets.'
+        ),
+        'warning'
+      );
+    } else {
+      const errDetail = res.error || 'Failed';
+      const isAuthErr = errDetail.includes('401') || errDetail.includes('403') || errDetail.toLowerCase().includes('token');
+      showNotification(
+        isAuthErr
+          ? t(
+              `❌ የSMS ቁልፍ (Token) ትክክል አይደለም (${errDetail})። እባክዎ ከafromessage.com ወይም twilio.com ትክክለኛ ቁልፍ ወስደው በSettings → Secrets ውስጥ ያስገቡ።`,
+              `❌ Invalid SMS API token (${errDetail}). Please enter a real AFROMESSAGE_TOKEN or Twilio key in Settings → Secrets.`
+            )
+          : t(`❌ የSMS መላኪያ ስህተት፦ ${errDetail}`, `❌ SMS error: ${errDetail}`),
+        'error'
+      );
+    }
+  };
+
+  const handleSendTestAdminTelegram = async () => {
+    showNotification(
+      t('ወደ ቴሌግራም የሙከራ የደህንነት ማስጠንቀቂያ መልዕክት በመላክ ላይ...', 'Sending test security alert to Telegram...'),
+      'info'
+    );
+    const res = await sendAdminTestTelegram();
+    const updatedStatus = await fetchAdminTelegramStatus();
+    setTelegramProviderStatus(updatedStatus);
+
+    if (res.delivered) {
+      showNotification(
+        t(
+          '✅ የሙከራ የደህንነት መልዕክት ወደ ቴሌግራም በስኬት ተልኳል!',
+          '✅ Test security alert sent to Telegram!'
+        ),
+        'success'
+      );
+    } else if (res.status === 'PENDING_CONFIG') {
+      showNotification(
+        t(
+          '⚠️ በቴሌግራም መልዕክት እንዲደርስ በSettings → Secrets ውስጥ TELEGRAM_BOT_TOKEN (ከ@BotFather) እና TELEGRAM_CHAT_ID (ከ@userinfobot) ያስገቡ።',
+          '⚠️ To receive Telegram alerts, add TELEGRAM_BOT_TOKEN (from @BotFather) and TELEGRAM_CHAT_ID (from @userinfobot) in Settings → Secrets.'
+        ),
+        'warning'
+      );
+    } else {
+      showNotification(
+        t(`❌ የቴሌግራም መላኪያ ስህተት፦ ${res.error || 'Failed'}`, `❌ Telegram error: ${res.error || 'Failed'}`),
+        'error'
+      );
+    }
   };
 
   const handleToggleBrowserBlock = (record: BlockedBrowserRecord) => {
@@ -1632,6 +2115,30 @@ export default function App() {
       t(`መምህር '${newTeacherName}' ከመግቢያ ቁልፍ (${generated}) ጋር ተመዝግቧል!`, `Instructor '${newTeacherName}' registered with passkey (${generated})!`),
       'success'
     );
+  };
+
+  // Save or update instructor profile (graduated school, email, qualification, credential docs)
+  const handleSaveTeacherProfile = async (profile: TeacherProfile) => {
+    setTeacherProfiles((prev) => {
+      const idx = prev.findIndex((p) => p.id === profile.id || p.teacherName === profile.teacherName);
+      const next = idx >= 0 ? prev.map((p, i) => (i === idx ? profile : p)) : [profile, ...prev];
+      try {
+        localStorage.setItem('bk_teacher_profiles', JSON.stringify(next));
+      } catch (_) {}
+      return next;
+    });
+    const res = await upsertTeacherProfileToFirestore(profile);
+    if (res.success) {
+      showNotification(
+        t(`የመምህር "${profile.teacherName}" ፕሮፋይልና ዶክመንት በስኬት ተመዝግቧል!`, `Instructor profile for "${profile.teacherName}" saved!`),
+        'success'
+      );
+    } else {
+      showNotification(
+        t(`ፕሮፋይሉ በአካባቢ ተቀምጧል (Cloud note: ${res.error || 'offline'})`, `Profile saved locally (Cloud note: ${res.error || 'offline'})`),
+        'warning'
+      );
+    }
   };
 
   // Delete teacher
@@ -1816,6 +2323,20 @@ export default function App() {
       localStorage.setItem('bk_courses', JSON.stringify(updated));
     } catch (_) {}
     syncCoursesToFirestore(updated);
+    if (courseIds.length >= 3) {
+      dispatchSecurityEvent(
+        {
+          role: currentUser?.role || 'ADMIN',
+          attemptedTarget: `${currentUser?.name || 'Admin'} — Batch Delete ${courseIds.length} Courses`,
+          reason: 'SUSPICIOUS_ACTIVITY',
+          maskedKey: `DEL_${courseIds.length}_COURSES`,
+          email: currentUser?.email,
+          severity: 'HIGH',
+          summaryAm: `ማስጠንቀቂያ፦ ${currentUser?.name || 'Admin'} ${courseIds.length} ኮርሶችን በጥቅል ሰርዟል።`
+        },
+        false
+      );
+    }
     showNotification(t(`${courseIds.length} ኮርሶች በጥቅል ከሲስተሙ ተሰርዘዋል!`, `${courseIds.length} courses deleted!`), 'info');
   };
 
@@ -2092,6 +2613,18 @@ export default function App() {
       setCurrentYear('2019');
       setCurrentSemester('1');
       localStorage.clear();
+      dispatchSecurityEvent(
+        {
+          role: currentUser?.role || 'ADMIN',
+          attemptedTarget: `${currentUser?.name || 'Admin'} — Factory Reset`,
+          reason: 'SUSPICIOUS_ACTIVITY',
+          maskedKey: 'FACTORY_RESET',
+          email: currentUser?.email,
+          severity: 'CRITICAL',
+          summaryAm: `ማስጠንቀቂያ፦ ${currentUser?.name || 'Admin'} ሲስተሙን ወደ መጀመሪያው ነባሪ ሁኔታ (Factory Reset) መልሷል!`
+        },
+        false
+      );
       showNotification(t('ሲስተሙ ወደ ነባሪ ሁኔታ ተመልሷል!', 'System reset to factory defaults!'), 'info');
     }
   };
@@ -2182,6 +2715,10 @@ export default function App() {
         }}
         onOpenPasswordModal={handleTriggerSelfPasswordChange}
         onLogout={() => {
+          if (myActiveSessionRef.current) {
+            void markActiveSessionEndedInFirestore(myActiveSessionRef.current);
+            myActiveSessionRef.current = null;
+          }
           setCurrentUser(null);
           setAdminActiveView('ADMIN');
           setAdminSelectedStudentUid('');
@@ -2322,6 +2859,19 @@ export default function App() {
                 onToggleBrowserBlock={handleToggleBrowserBlock}
                 onDeleteBlockedBrowser={handleDeleteBlockedBrowser}
                 onChangeAutoBlockThreshold={handleChangeAutoBlockThreshold}
+                activeSessions={activeSessions}
+                currentSessionId={currentSessionId}
+                emailProviderStatus={emailProviderStatus}
+                smsProviderStatus={smsProviderStatus}
+                telegramProviderStatus={telegramProviderStatus}
+                onSendTestAdminEmail={handleSendTestAdminEmail}
+                onSendTestAdminSms={handleSendTestAdminSms}
+                onSendTestAdminTelegram={handleSendTestAdminTelegram}
+                onBlockBrowserFromSession={handleBlockBrowserFromSession}
+                onDeleteActiveSession={handleDeleteActiveSession}
+                teacherProfiles={teacherProfiles}
+                onSaveTeacherProfile={handleSaveTeacherProfile}
+                adminDisplayName={currentUser.name}
               />
             )}
 
@@ -2379,6 +2929,9 @@ export default function App() {
                 onUpdateStudents={(updated) => setStudents(updated)}
                 onSaveCourses={handleSaveCoursesBatch}
                 onQuickAssignTeacher={handleQuickAssignTeacher}
+                teacherProfiles={teacherProfiles}
+                onSaveTeacherProfile={handleSaveTeacherProfile}
+                deanDisplayName={currentUser.name}
               />
             )}
 

@@ -42,9 +42,19 @@ import {
   Ban,
   Globe,
   Link2,
-  ShieldCheck
+  ShieldCheck,
+  Mail,
+  MapPin,
+  Monitor,
+  Smartphone,
+  Send,
+  Radio,
+  Clock,
+  MessageSquare,
+  Building2
 } from 'lucide-react';
-import { GradingScaleItem, Student, Course, GradeBreakdown, OfficialSignaturesConfig, ProgramType, SemesterReleaseConfig, FailedLoginAlert, FailedLoginReason, BlockedBrowserRecord } from '../types.ts';
+import { ActiveSessionRecord, GradingScaleItem, Student, Course, GradeBreakdown, OfficialSignaturesConfig, ProgramType, SemesterReleaseConfig, FailedLoginAlert, FailedLoginReason, BlockedBrowserRecord, TeacherProfile } from '../types.ts';
+import { EmailProviderStatus, SmsProviderStatus, TelegramProviderStatus, SchoolEmailRecipient } from '../utils/clientContext.ts';
 import { OFFICIAL_GRADING_SCALE, generateTeacherKey, DEFAULT_STUDENT_PASSKEYS, generateStudentPasskey } from '../data/initialData.ts';
 import { sortStudentsByAmharicName } from '../utils/amharicSort.ts';
 import { StudentCredentialsModal } from './StudentCredentialsModal.tsx';
@@ -56,8 +66,7 @@ import { CourseGradeReportPdfModal } from './CourseGradeReportPdfModal.tsx';
 import { exportCourseGradesToExcel, exportMasterSemesterGradeSheetToExcel, ExcelApplyMeta } from '../utils/excelUtils.ts';
 import { getCourseAssessmentItems, getCriterionScore, getEffectiveGradeValues, getGradeKey, resolveGradeBreakdown } from '../utils/gradeCalculations.ts';
 import { getCriterionColor } from './TeacherPortal.tsx';
-import { useIsMobile } from '../utils/useIsMobile.ts';
-import { StandardGradeDesktopRow, StandardGradeMobileCard } from './GradeEntryRows.tsx';
+import { StandardGradeDesktopRow } from './GradeEntryRows.tsx';
 import { printElementDirectly } from '../utils/pdfExport.ts';
 import { GraduationManager } from './GraduationManager.tsx';
 import { MasterGradeReportPdfModal } from './MasterGradeReportPdfModal.tsx';
@@ -66,6 +75,8 @@ import { compressImage } from '../utils/imageCompressor.ts';
 import { isSampleCourse } from './SampleCoursesModal.tsx';
 import { TeacherAllocationManager } from './TeacherAllocationManager.tsx';
 import { SemesterReleaseControl } from './SemesterReleaseControl.tsx';
+import { TeacherProfilesManager } from './TeacherProfilesManager.tsx';
+import { SendEmailModal } from './SendEmailModal.tsx';
 import {
   useLanguage,
   formatProgram,
@@ -154,6 +165,19 @@ interface AdminPortalProps {
   onToggleBrowserBlock?: (record: BlockedBrowserRecord) => void;
   onDeleteBlockedBrowser?: (browserId: string) => void;
   onChangeAutoBlockThreshold?: (threshold: number) => void;
+  activeSessions?: ActiveSessionRecord[];
+  currentSessionId?: string;
+  emailProviderStatus?: EmailProviderStatus;
+  smsProviderStatus?: SmsProviderStatus;
+  telegramProviderStatus?: TelegramProviderStatus;
+  onSendTestAdminEmail?: () => Promise<void> | void;
+  onSendTestAdminSms?: () => Promise<void> | void;
+  onSendTestAdminTelegram?: () => Promise<void> | void;
+  onBlockBrowserFromSession?: (session: ActiveSessionRecord) => void;
+  onDeleteActiveSession?: (sessionId: string) => void;
+  teacherProfiles?: TeacherProfile[];
+  onSaveTeacherProfile?: (profile: TeacherProfile) => Promise<void> | void;
+  adminDisplayName?: string;
 }
 
 export const AdminPortal: React.FC<AdminPortalProps> = ({
@@ -226,17 +250,40 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   onBlockBrowserFromAlert,
   onToggleBrowserBlock,
   onDeleteBlockedBrowser,
-  onChangeAutoBlockThreshold
+  onChangeAutoBlockThreshold,
+  activeSessions = [],
+  currentSessionId = '',
+  emailProviderStatus,
+  smsProviderStatus,
+  telegramProviderStatus,
+  onSendTestAdminEmail,
+  onSendTestAdminSms,
+  onSendTestAdminTelegram,
+  onBlockBrowserFromSession,
+  onDeleteActiveSession,
+  teacherProfiles = [],
+  onSaveTeacherProfile,
+  adminDisplayName = 'Super Admin'
 }) => {
   const { lang, t } = useLanguage();
-  const [adminTab, setAdminTab] = useState<'security' | 'academic_calendar' | 'teachers' | 'courses' | 'students' | 'graduation' | 'analytics' | 'official_signatures'>('security');
+  const [adminTab, setAdminTab] = useState<'security' | 'academic_calendar' | 'teachers' | 'teacher_profiles' | 'courses' | 'students' | 'graduation' | 'analytics' | 'official_signatures'>('security');
+  const [emailModalRecipients, setEmailModalRecipients] = useState<SchoolEmailRecipient[] | null>(null);
   const [alertFilter, setAlertFilter] = useState<'all' | 'unread'>('all');
+  const [sessionFilter, setSessionFilter] = useState<'online' | 'all'>('online');
+  const [isSendingTestEmail, setIsSendingTestEmail] = useState(false);
+  const [isSendingTestSms, setIsSendingTestSms] = useState(false);
+  const [isSendingTestTelegram, setIsSendingTestTelegram] = useState(false);
   const securityAlertsSectionRef = useRef<HTMLDivElement | null>(null);
 
   const unreadSecurityAlerts = React.useMemo(
     () => securityAlerts.filter((a) => !a.read),
     [securityAlerts]
   );
+
+  const onlineSessions = React.useMemo(() => {
+    const now = Date.now();
+    return activeSessions.filter((s) => s.active && now - s.lastSeenMs < 180000);
+  }, [activeSessions]);
 
   const blockedBrowserMap = React.useMemo(() => {
     const map = new Map<string, BlockedBrowserRecord>();
@@ -270,6 +317,12 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
         return t('በታገደ መለያ የመግባት ሙከራ', 'Attempt on Locked Account');
       case 'SYSTEM_LOCKED':
         return t('ሲስተሙ ተቆልፎ እያለ የመግባት ሙከራ', 'Attempt During Maintenance Lock');
+      case 'BLOCKED_BROWSER_ATTEMPT':
+        return t('የታገደ ብሮዘር እንደገና ለመግባት ሞክሯል', 'Blocked Browser Access Attempt');
+      case 'BRUTE_FORCE_ATTEMPT':
+        return t('ተደጋጋሚ የጥቃት መግባት ሙከራ', 'Repeated Brute-Force Login Attempt');
+      case 'SUSPICIOUS_ACTIVITY':
+        return t('አሳሳቢ / ወሳኝ የስርዓት ለውጥ ወይም ጥቃት ሙከራ', 'Suspicious / Critical System Activity');
       default:
         return reason;
     }
@@ -335,8 +388,6 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   const [adminStudentProgFilter, setAdminStudentProgFilter] = useState<'ALL' | ProgramType>('ALL');
   const [adminStudentYearFilter, setAdminStudentYearFilter] = useState<'ALL' | number>('ALL');
   const [adminStudentStatusFilter, setAdminStudentStatusFilter] = useState<'ALL' | 'ACTIVE' | 'CANDIDATE' | 'GRADUATED'>('ALL');
-
-  const isMobileViewport = useIsMobile(768);
   const adminSelectedCourse = React.useMemo(
     () => courses.find((c) => c.id === adminSelectedCourseId) || courses[0],
     [courses, adminSelectedCourseId]
@@ -959,6 +1010,11 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
         >
           <Key className="w-4 h-4 text-amber-500 shrink-0" />
           <span>{t('ደህንነትና ቁልፎች', 'Security & Keys')}</span>
+          {onlineSessions.length > 0 && (
+            <span className="bg-emerald-600 text-white text-[10px] font-black px-1.5 py-0.5 rounded-full leading-none">
+              {onlineSessions.length}
+            </span>
+          )}
           {unreadSecurityAlerts.length > 0 && (
             <span className="bg-rose-600 text-white text-[10px] font-black px-1.5 py-0.5 rounded-full leading-none">
               {unreadSecurityAlerts.length}
@@ -976,6 +1032,18 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
         >
           <GraduationCap className="w-4 h-4 text-amber-600 shrink-0" />
           <span>{t('የመምህራን ቁልፎች', 'Instructor Keys')} ({teachers.filter((trItem) => !trItem.includes('—')).length})</span>
+        </button>
+
+        <button
+          onClick={() => setAdminTab('teacher_profiles')}
+          className={`py-2.5 px-3.5 sm:px-4 text-xs font-bold rounded-t-xl transition-all border-b-2 flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0 min-h-[44px] ${
+            adminTab === 'teacher_profiles'
+              ? 'border-teal-700 text-teal-900 bg-white shadow-xs'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
+          }`}
+        >
+          <Building2 className="w-4 h-4 text-teal-700 shrink-0" />
+          <span>{t('የመምህራን ፕሮፋይል', 'Teacher Profiles')}</span>
         </button>
 
         <button
@@ -1547,7 +1615,298 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
             </div>
           </div>
 
-          {/* Failed / Unauthorized Login Attempts Log Panel (spanning all 3 columns) */}
+          {/* Live Active Users & Session Monitor (WHO, LOCATION, BROWSER, EMAIL) */}
+          <div className="lg:col-span-3 bg-white rounded-3xl shadow-sm border border-emerald-200/90 p-5 sm:p-6 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3.5">
+              <div>
+                <h3 className="text-base font-bold text-slate-900 flex items-center gap-2 flex-wrap">
+                  <Radio className="w-5 h-5 text-emerald-600 shrink-0" />
+                  <span>
+                    {t(
+                      'በሲስተሙ ውስጥ ገብተው እየተጠቀሙ ያሉ ተጠቃሚዎች (Live Active Users)',
+                      'Live Active Users & Session Monitor'
+                    )}
+                  </span>
+                  <span className="bg-emerald-700 text-white text-[11px] font-black px-2.5 py-0.5 rounded-full">
+                    {t(`${onlineSessions.length} አሁን ገብተዋል`, `${onlineSessions.length} Online Now`)}
+                  </span>
+                </h3>
+                <p className="text-xs text-slate-500 mt-1">
+                  {t(
+                    'ማን እንደገባ፣ ከየት አካባቢ እንደሆነ፣ በየትኛው ብሮዘርና ኢሜይል እየተጠቀመ እንዳለ በቀጥታ እዚህ ይታያል።',
+                    'Monitor who is currently signed in, their city/region location, browser/device, and email in real time.'
+                  )}
+                </p>
+              </div>
+
+              <div className="inline-flex bg-slate-100 p-1 rounded-xl border border-slate-200 self-start">
+                <button
+                  type="button"
+                  onClick={() => setSessionFilter('online')}
+                  className={`px-3 py-1.5 text-xs font-bold rounded-lg cursor-pointer transition-colors ${
+                    sessionFilter === 'online' ? 'bg-emerald-700 text-white shadow-2xs' : 'text-slate-600'
+                  }`}
+                >
+                  {t(`አሁን የነቁ (${onlineSessions.length})`, `Online Now (${onlineSessions.length})`)}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSessionFilter('all')}
+                  className={`px-3 py-1.5 text-xs font-bold rounded-lg cursor-pointer transition-colors ${
+                    sessionFilter === 'all' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
+                  }`}
+                >
+                  {t(`ሁሉም መዝገብ (${activeSessions.length})`, `All Recent (${activeSessions.length})`)}
+                </button>
+              </div>
+            </div>
+
+            {(() => {
+              const displayedSessions = sessionFilter === 'online' ? onlineSessions : activeSessions;
+              if (displayedSessions.length === 0) {
+                return (
+                  <div className="bg-slate-50 border border-slate-200 rounded-2xl p-5 text-center space-y-1.5">
+                    <Users className="w-8 h-8 text-emerald-600 mx-auto" />
+                    <p className="text-sm font-bold text-slate-800">
+                      {sessionFilter === 'online'
+                        ? t('በአሁኑ ሰዓት የነቃ ሌላ ተጠቃሚ የለም', 'No active user sessions right now')
+                        : t('ምንም የተመዘገበ የተጠቃሚ እንቅስቃሴ የለም', 'No session records found')}
+                    </p>
+                    <p className="text-xs text-slate-500">
+                      {t(
+                        'ማንኛውም መምህር፣ ዲን፣ ሪጅስተራል ወይም ተማሪ ሲገባ ስሙ፣ አካባቢው፣ ብሮዘሩና ኢሜይሉ ወዲያውኑ ይመዘገባል።',
+                        'Whenever any user signs in, their identity, location, browser, and email appear here automatically.'
+                      )}
+                    </p>
+                  </div>
+                );
+              }
+
+              const nowMs = Date.now();
+              return (
+                <>
+                  {/* Mobile cards (< md) */}
+                  <div className="grid grid-cols-1 gap-2.5 md:hidden">
+                    {displayedSessions.map((sess) => {
+                      const isLive = sess.active && nowMs - sess.lastSeenMs < 180000;
+                      const isMe = sess.sessionId === currentSessionId || sess.browserId === currentBrowserId;
+                      const isBlocked = Boolean(blockedBrowserMap.get(sess.browserId)?.blocked);
+                      return (
+                        <div
+                          key={sess.sessionId}
+                          className={`p-3.5 rounded-2xl border space-y-2 ${
+                            isLive ? 'bg-emerald-50/70 border-emerald-300' : 'bg-slate-50 border-slate-200'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span
+                                className={`inline-flex items-center gap-1 text-[10px] font-black px-2 py-0.5 rounded-full ${
+                                  isLive ? 'bg-emerald-700 text-white' : 'bg-slate-300 text-slate-700'
+                                }`}
+                              >
+                                <span className={`w-1.5 h-1.5 rounded-full ${isLive ? 'bg-amber-300 animate-pulse' : 'bg-slate-500'}`} />
+                                {isLive ? t('ገብቷል', 'ONLINE') : t('ወጥቷል', 'OFFLINE')}
+                              </span>
+                              <span className="bg-slate-800 text-amber-300 text-[10px] font-bold px-2 py-0.5 rounded-lg">
+                                {formatRole(sess.role, lang)}
+                              </span>
+                              {isMe && (
+                                <span className="bg-indigo-100 text-indigo-800 text-[10px] font-bold px-2 py-0.5 rounded-lg">
+                                  {t('የእርስዎ', 'YOU')}
+                                </span>
+                              )}
+                            </div>
+                            <span className="text-[10px] font-mono text-slate-500">
+                              {new Date(sess.lastSeenMs).toLocaleTimeString(lang === 'en' ? 'en-US' : 'am-ET')}
+                            </span>
+                          </div>
+
+                          <div className="text-xs font-extrabold text-slate-900">
+                            {sess.userName}{' '}
+                            <span className="font-mono font-normal text-slate-500 text-[11px]">({sess.userId})</span>
+                          </div>
+
+                          <div className="grid grid-cols-1 gap-1 text-[11px] text-slate-700">
+                            <div className="flex items-center gap-1.5">
+                              <MapPin className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                              <span>{sess.locationLabel} {sess.ipMasked ? `• ${sess.ipMasked}` : ''}</span>
+                            </div>
+                            <div className="flex items-center gap-1.5">
+                              {sess.deviceType === 'Mobile' ? (
+                                <Smartphone className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                              ) : (
+                                <Monitor className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                              )}
+                              <span>{sess.deviceInfo}</span>
+                            </div>
+                            <div className="flex items-center gap-1.5">
+                              <Mail className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                              <span className={sess.email ? 'font-semibold text-emerald-900' : 'text-slate-400'}>
+                                {sess.email || t('ኢሜይል አልገባም', 'No email provided')}
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center justify-end gap-2 pt-1.5 border-t border-slate-200/70">
+                            {!isMe && !isBlocked && onBlockBrowserFromSession && (
+                              <button
+                                type="button"
+                                onClick={() => onBlockBrowserFromSession(sess)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 bg-rose-700 hover:bg-rose-800 text-white rounded-lg text-[11px] font-bold cursor-pointer"
+                              >
+                                <Ban className="w-3 h-3" />
+                                <span>{t('ሊንኩን ዝጋ', 'Disable Link')}</span>
+                              </button>
+                            )}
+                            {onDeleteActiveSession && !isMe && (
+                              <button
+                                type="button"
+                                onClick={() => onDeleteActiveSession(sess.sessionId)}
+                                className="p-1.5 bg-white hover:bg-rose-100 text-rose-600 border border-rose-200 rounded-lg cursor-pointer"
+                                title={t('ሰርዝ', 'Delete')}
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Desktop table (md+) */}
+                  <div className="hidden md:block overflow-x-auto border border-slate-200 rounded-2xl">
+                    <table className="w-full text-left text-xs text-slate-700">
+                      <thead className="bg-slate-100 text-slate-700 font-bold uppercase text-[11px] border-b border-slate-200">
+                        <tr>
+                          <th className="p-3">{t('ሁኔታ', 'Status')}</th>
+                          <th className="p-3">{t('ማን ነው (ተጠቃሚ)', 'User / Identity')}</th>
+                          <th className="p-3">{t('አካባቢ (Location)', 'Location & IP')}</th>
+                          <th className="p-3">{t('ብሮዘርና መሣሪያ', 'Browser & Device')}</th>
+                          <th className="p-3">{t('ኢሜይል (Email)', 'Email')}</th>
+                          <th className="p-3">{t('መጨረሻ የታየበት', 'Last Active')}</th>
+                          <th className="p-3 text-right">{t('መቆጣጠሪያ', 'Control')}</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {displayedSessions.map((sess) => {
+                          const isLive = sess.active && nowMs - sess.lastSeenMs < 180000;
+                          const isMe = sess.sessionId === currentSessionId || sess.browserId === currentBrowserId;
+                          const isBlocked = Boolean(blockedBrowserMap.get(sess.browserId)?.blocked);
+                          return (
+                            <tr
+                              key={sess.sessionId}
+                              className={isLive ? 'bg-emerald-50/40 hover:bg-emerald-50/80' : 'hover:bg-slate-50/70'}
+                            >
+                              <td className="p-3 whitespace-nowrap">
+                                <span
+                                  className={`inline-flex items-center gap-1.5 text-[10px] font-black px-2.5 py-1 rounded-full ${
+                                    isLive ? 'bg-emerald-700 text-white' : 'bg-slate-200 text-slate-700'
+                                  }`}
+                                >
+                                  <span className={`w-1.5 h-1.5 rounded-full ${isLive ? 'bg-amber-300 animate-pulse' : 'bg-slate-500'}`} />
+                                  {isLive ? t('አሁን ገብቷል', 'ONLINE') : t('ወጥቷል', 'ENDED')}
+                                </span>
+                              </td>
+                              <td className="p-3">
+                                <div className="font-bold text-slate-900 flex items-center gap-1.5 flex-wrap">
+                                  <span>{sess.userName}</span>
+                                  {isMe && (
+                                    <span className="bg-indigo-100 text-indigo-800 text-[10px] font-bold px-1.5 py-0.5 rounded">
+                                      {t('የእርስዎ', 'YOU')}
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="flex items-center gap-1.5 mt-0.5">
+                                  <span className="bg-slate-800 text-amber-300 text-[10px] font-bold px-1.5 py-0.5 rounded">
+                                    {formatRole(sess.role, lang)}
+                                  </span>
+                                  <span className="font-mono text-[10px] text-slate-500">{sess.userId}</span>
+                                </div>
+                              </td>
+                              <td className="p-3">
+                                <div className="font-semibold text-slate-800 flex items-center gap-1">
+                                  <MapPin className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                                  <span>{sess.locationLabel}</span>
+                                </div>
+                                {sess.ipMasked && (
+                                  <div className="text-[10px] font-mono text-slate-500 pl-4">{sess.ipMasked}</div>
+                                )}
+                              </td>
+                              <td className="p-3">
+                                <div className="font-semibold text-slate-800 flex items-center gap-1">
+                                  {sess.deviceType === 'Mobile' ? (
+                                    <Smartphone className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                                  ) : (
+                                    <Monitor className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                                  )}
+                                  <span>{sess.browserName}</span>
+                                </div>
+                                <div className="text-[10px] text-slate-500 pl-4">
+                                  {sess.osName || sess.deviceType || ''} • {sess.browserId.slice(0, 12)}
+                                </div>
+                              </td>
+                              <td className="p-3">
+                                {sess.email ? (
+                                  <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-900 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-lg">
+                                    <Mail className="w-3 h-3 text-emerald-700" />
+                                    {sess.email}
+                                  </span>
+                                ) : (
+                                  <span className="text-[11px] text-slate-400">{t('አልተገለጸም', 'Not provided')}</span>
+                                )}
+                              </td>
+                              <td className="p-3 font-mono text-[11px] text-slate-500 whitespace-nowrap">
+                                <div className="flex items-center gap-1">
+                                  <Clock className="w-3 h-3 text-slate-400" />
+                                  <span>{new Date(sess.lastSeenMs).toLocaleTimeString(lang === 'en' ? 'en-US' : 'am-ET')}</span>
+                                </div>
+                                <div className="text-[10px] text-slate-400">
+                                  {t('ገባ:', 'In:')} {new Date(sess.loginAtMs).toLocaleTimeString(lang === 'en' ? 'en-US' : 'am-ET')}
+                                </div>
+                              </td>
+                              <td className="p-3 text-right whitespace-nowrap">
+                                <div className="inline-flex items-center gap-1.5">
+                                  {!isMe && !isBlocked && onBlockBrowserFromSession && (
+                                    <button
+                                      type="button"
+                                      onClick={() => onBlockBrowserFromSession(sess)}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 bg-rose-700 hover:bg-rose-800 text-white rounded-lg text-[11px] font-bold cursor-pointer"
+                                    >
+                                      <Ban className="w-3 h-3" />
+                                      <span>{t('ሊንኩን ዝጋ', 'Disable Link')}</span>
+                                    </button>
+                                  )}
+                                  {isBlocked && (
+                                    <span className="text-[10px] font-bold text-rose-700 bg-rose-100 px-2 py-0.5 rounded-full">
+                                      {t('ታግዷል', 'Blocked')}
+                                    </span>
+                                  )}
+                                  {onDeleteActiveSession && !isMe && (
+                                    <button
+                                      type="button"
+                                      onClick={() => onDeleteActiveSession(sess.sessionId)}
+                                      className="p-1.5 bg-white hover:bg-rose-100 text-rose-600 border border-rose-200 rounded-lg cursor-pointer"
+                                      title={t('ሰርዝ', 'Delete')}
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              );
+            })()}
+          </div>
+
+          {/* Failed / Unauthorized Login Attempts Log Panel + gela.desta@gmail.com Alert Dispatch */}
           <div
             ref={securityAlertsSectionRef}
             className="lg:col-span-3 bg-white rounded-3xl shadow-sm border border-rose-200/80 p-5 sm:p-6 space-y-4"
@@ -1558,8 +1917,8 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                   <ShieldAlert className="w-5 h-5 text-rose-600 shrink-0" />
                   <span>
                     {t(
-                      'ልክ ባልሆነ ሚስጥር ቁጥር በውሸት የመግባት ሙከራ ማሳወቂያዎች (Security Alert Log)',
-                      'Invalid Credentials & Unauthorized Login Attempt Alerts'
+                      'ልክ ባልሆነ ሚስጥር ቁጥር በውሸት የመግባትና አሳሳቢ እንቅስቃሴ ማሳወቂያዎች (Security Alert Log)',
+                      'Security Alerts & Suspicious Activity Log'
                     )}
                   </span>
                   {unreadSecurityAlerts.length > 0 && (
@@ -1570,8 +1929,8 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 </h3>
                 <p className="text-xs text-slate-500 mt-1">
                   {t(
-                    'ማንኛውም ሰው በተሳሳተ የይለፍ ቃል፣ ሚስጥር ቁጥር ወይም መለያ ቁጥር ወደ ሲስተሙ በውሸት ለመግባት ሲሞክር በቀጥታ እዚህ ይመዘገባል።',
-                    'Every attempt to sign in with an invalid passkey, wrong password, or unknown Student ID is automatically logged here in real time.'
+                    'ማንኛውም ሰው በተሳሳተ የይለፍ ቃል/ቁልፍ ሲሞክር ወይም አሳሳቢ ጉዳይ ሲፈጠር እዚህ ይመዘገባል፤ ወደ gela.desta@gmail.com ኢሜይል፣ ወደ 0925701628 SMS እና ወደ ቴሌግራም መልዕክት ይላካል።',
+                    'Every invalid login or suspicious activity is logged here and triggers alerts via Email (gela.desta@gmail.com), SMS (0925701628), and Telegram.'
                   )}
                 </p>
               </div>
@@ -1633,6 +1992,233 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
               </div>
             </div>
 
+            {/* Super Admin Email, SMS & Telegram Warning Dispatch Cards */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-3">
+              {/* Email Dispatch Card (gela.desta@gmail.com) */}
+              <div
+                className={`rounded-2xl border p-4 flex flex-col justify-between gap-3 ${
+                  emailProviderStatus?.configured
+                    ? 'bg-emerald-50/70 border-emerald-200'
+                    : 'bg-amber-50/80 border-amber-300'
+                }`}
+              >
+                <div className="flex items-start gap-3">
+                  <div
+                    className={`p-2 rounded-xl shrink-0 ${
+                      emailProviderStatus?.configured ? 'bg-emerald-700 text-white' : 'bg-amber-500 text-slate-950'
+                    }`}
+                  >
+                    <Mail className="w-4 h-4" />
+                  </div>
+                  <div className="space-y-0.5">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-xs font-extrabold text-slate-900">
+                        {t('የዋና አድሚን ኢሜይል፦', 'Super Admin Email:')}
+                      </span>
+                      <span className="font-mono text-xs font-black text-emerald-900 bg-white px-2 py-0.5 rounded-lg border border-slate-200">
+                        {emailProviderStatus?.targetEmail || 'gela.desta@gmail.com'}
+                      </span>
+                      <span
+                        className={`text-[10px] font-black px-2 py-0.5 rounded-full ${
+                          emailProviderStatus?.configured
+                            ? 'bg-emerald-700 text-white'
+                            : 'bg-amber-600 text-white'
+                        }`}
+                      >
+                        {emailProviderStatus?.configured
+                          ? t(`● ንቁ (${emailProviderStatus.provider})`, `● Active (${emailProviderStatus.provider})`)
+                          : t('● SMTP/Resend ቁልፍ ይፈልጋል', '● Pending Secrets Config')}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-600">
+                      {emailProviderStatus?.configured
+                        ? t(
+                            'አሳሳቢ ሙከራ ሲኖር ወዲያውኑ ወደ gela.desta@gmail.com የማስጠንቀቂያ ኢሜይል በራስ-ሰር ይላካል።',
+                            'Automatic warning emails are enabled and sent immediately to gela.desta@gmail.com.'
+                          )
+                        : t(
+                            'በSettings → Secrets ውስጥ SMTP_USER እና SMTP_PASS (ወይም RESEND_API_KEY) ያስገቡ።',
+                            'Add SMTP_USER & SMTP_PASS (or RESEND_API_KEY) in Settings → Secrets.'
+                          )}
+                    </p>
+                  </div>
+                </div>
+
+                {onSendTestAdminEmail && (
+                  <button
+                    type="button"
+                    disabled={isSendingTestEmail}
+                    onClick={async () => {
+                      setIsSendingTestEmail(true);
+                      try {
+                        await onSendTestAdminEmail();
+                      } finally {
+                        setIsSendingTestEmail(false);
+                      }
+                    }}
+                    className="inline-flex items-center justify-center gap-1.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold px-3.5 py-2 rounded-xl shadow-xs cursor-pointer transition-colors whitespace-nowrap self-start sm:self-end"
+                  >
+                    <Send className="w-3.5 h-3.5 text-amber-300" />
+                    <span>
+                      {isSendingTestEmail
+                        ? t('በመላክ ላይ...', 'Sending...')
+                        : t('የሙከራ ኢሜይል ላክ', 'Send Test Email')}
+                    </span>
+                  </button>
+                )}
+              </div>
+
+              {/* SMS Dispatch Card (0925701628 / +251925701628) */}
+              <div
+                className={`rounded-2xl border p-4 flex flex-col justify-between gap-3 ${
+                  smsProviderStatus?.configured
+                    ? 'bg-emerald-50/70 border-emerald-200'
+                    : 'bg-amber-50/80 border-amber-300'
+                }`}
+              >
+                <div className="flex items-start gap-3">
+                  <div
+                    className={`p-2 rounded-xl shrink-0 ${
+                      smsProviderStatus?.configured ? 'bg-emerald-700 text-white' : 'bg-amber-500 text-slate-950'
+                    }`}
+                  >
+                    <MessageSquare className="w-4 h-4" />
+                  </div>
+                  <div className="space-y-0.5">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-xs font-extrabold text-slate-900">
+                        {t('የማስጠንቀቂያ SMS ስልክ፦', 'Super Admin SMS:')}
+                      </span>
+                      <span className="font-mono text-xs font-black text-emerald-900 bg-white px-2 py-0.5 rounded-lg border border-slate-200">
+                        {smsProviderStatus?.displayPhone || '0925701628'} ({smsProviderStatus?.targetPhone || '+251925701628'})
+                      </span>
+                      <span
+                        className={`text-[10px] font-black px-2 py-0.5 rounded-full ${
+                          smsProviderStatus?.configured
+                            ? 'bg-emerald-700 text-white'
+                            : 'bg-amber-600 text-white'
+                        }`}
+                      >
+                        {smsProviderStatus?.configured
+                          ? t(`● ንቁ (${smsProviderStatus.provider})`, `● Active (${smsProviderStatus.provider})`)
+                          : t('● SMS ቁልፍ ይፈልጋል', '● Pending Secrets Config')}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-600">
+                      {smsProviderStatus?.configured
+                        ? t(
+                            'በተሳሳተ መረጃ ለመግባት ሲሞከር ወዲያውኑ ወደ 0925701628 SMS መልዕክት ይላካል።',
+                            'Automatic SMS warnings are sent immediately to 0925701628 on wrong login attempts.'
+                          )
+                        : t(
+                            'SMS በራስ-ሰር እንዲላክ በSettings → Secrets ውስጥ AFROMESSAGE_TOKEN (ለኢትዮጵያ) ወይም TWILIO_* ቁልፎችን ያስገቡ።',
+                            'Add AFROMESSAGE_TOKEN (for Ethiopia) or TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN & TWILIO_FROM_NUMBER in Settings → Secrets.'
+                          )}
+                    </p>
+                  </div>
+                </div>
+
+                {onSendTestAdminSms && (
+                  <button
+                    type="button"
+                    disabled={isSendingTestSms}
+                    onClick={async () => {
+                      setIsSendingTestSms(true);
+                      try {
+                        await onSendTestAdminSms();
+                      } finally {
+                        setIsSendingTestSms(false);
+                      }
+                    }}
+                    className="inline-flex items-center justify-center gap-1.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold px-3.5 py-2 rounded-xl shadow-xs cursor-pointer transition-colors whitespace-nowrap self-start sm:self-end"
+                  >
+                    <MessageSquare className="w-3.5 h-3.5 text-amber-300" />
+                    <span>
+                      {isSendingTestSms
+                        ? t('በመላክ ላይ...', 'Sending...')
+                        : t('የሙከራ SMS ላክ', 'Send Test SMS')}
+                    </span>
+                  </button>
+                )}
+              </div>
+
+              {/* Telegram Bot Dispatch Card */}
+              <div
+                className={`rounded-2xl border p-4 flex flex-col justify-between gap-3 ${
+                  telegramProviderStatus?.configured
+                    ? 'bg-sky-50/70 border-sky-200'
+                    : 'bg-amber-50/80 border-amber-300'
+                }`}
+              >
+                <div className="flex items-start gap-3">
+                  <div
+                    className={`p-2 rounded-xl shrink-0 ${
+                      telegramProviderStatus?.configured ? 'bg-sky-600 text-white' : 'bg-amber-500 text-slate-950'
+                    }`}
+                  >
+                    <Send className="w-4 h-4" />
+                  </div>
+                  <div className="space-y-0.5">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-xs font-extrabold text-slate-900">
+                        {t('የቴሌግራም ማስጠንቀቂያ፦', 'Super Admin Telegram:')}
+                      </span>
+                      {telegramProviderStatus?.maskedChatId && (
+                        <span className="font-mono text-xs font-black text-sky-900 bg-white px-2 py-0.5 rounded-lg border border-slate-200">
+                          {t(`Chat: ${telegramProviderStatus.maskedChatId}`, `Chat: ${telegramProviderStatus.maskedChatId}`)}
+                        </span>
+                      )}
+                      <span
+                        className={`text-[10px] font-black px-2 py-0.5 rounded-full ${
+                          telegramProviderStatus?.configured
+                            ? 'bg-sky-700 text-white'
+                            : 'bg-amber-600 text-white'
+                        }`}
+                      >
+                        {telegramProviderStatus?.configured
+                          ? t('● ንቁ (Telegram Bot)', '● Active (Telegram Bot)')
+                          : t('● Bot Token & Chat ID ይፈልጋል', '● Pending Bot Config')}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-600">
+                      {telegramProviderStatus?.configured
+                        ? t(
+                            'በተሳሳተ መረጃ ለመግባት ሲሞከር ወዲያውኑ ወደ ቴሌግራምዎ በነፃና በፍጥነት ማስጠንቀቂያ ይላካል።',
+                            'Instant free Telegram alerts are active for all wrong login and suspicious attempts.'
+                          )
+                        : t(
+                            'ከ@BotFather (TELEGRAM_BOT_TOKEN) እና ከ@userinfobot (TELEGRAM_CHAT_ID) በመውሰድ በSettings → Secrets ውስጥ ያስገቡና ለቦቱ /start ይላኩ።',
+                            'Add TELEGRAM_BOT_TOKEN (from @BotFather) and TELEGRAM_CHAT_ID (from @userinfobot) in Settings → Secrets, then send /start to your bot.'
+                          )}
+                    </p>
+                  </div>
+                </div>
+
+                {onSendTestAdminTelegram && (
+                  <button
+                    type="button"
+                    disabled={isSendingTestTelegram}
+                    onClick={async () => {
+                      setIsSendingTestTelegram(true);
+                      try {
+                        await onSendTestAdminTelegram();
+                      } finally {
+                        setIsSendingTestTelegram(false);
+                      }
+                    }}
+                    className="inline-flex items-center justify-center gap-1.5 bg-sky-700 hover:bg-sky-800 text-white text-xs font-bold px-3.5 py-2 rounded-xl shadow-xs cursor-pointer transition-colors whitespace-nowrap self-start sm:self-end"
+                  >
+                    <Send className="w-3.5 h-3.5 text-amber-300" />
+                    <span>
+                      {isSendingTestTelegram
+                        ? t('በመላክ ላይ...', 'Sending...')
+                        : t('የሙከራ Telegram ላክ', 'Send Test Telegram')}
+                    </span>
+                  </button>
+                )}
+              </div>
+            </div>
+
             {(() => {
               const displayedAlerts = alertFilter === 'unread' ? unreadSecurityAlerts : securityAlerts;
               if (displayedAlerts.length === 0) {
@@ -1654,6 +2240,101 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 );
               }
 
+              const buildMailtoHref = (alert: FailedLoginAlert) => {
+                const target = alert.emailTarget || 'gela.desta@gmail.com';
+                const subject = encodeURIComponent(`[${alert.severity || 'HIGH'}] Security Alert — ${alert.role} (${alert.reason})`);
+                const body = encodeURIComponent(
+                  `Role: ${alert.role}\nTarget: ${alert.attemptedTarget}\nReason: ${alert.reason}\nKey (Masked): ${alert.maskedKey}\nEmail: ${alert.email || 'Not provided'}\nLocation: ${alert.locationLabel || 'Unknown'}\nDevice/Browser: ${alert.deviceInfo || 'Web Browser'}\nTime: ${alert.timestampIso}`
+                );
+                return `mailto:${target}?subject=${subject}&body=${body}`;
+              };
+
+              const buildSmsHref = (alert: FailedLoginAlert) => {
+                const targetPhone = alert.smsTarget || '+251925701628';
+                const body = encodeURIComponent(
+                  `[Birbir Bible School ${alert.severity || 'HIGH'}] ${alert.role} (${alert.attemptedTarget}) - ${alert.reason} | Key: ${alert.maskedKey} | Loc: ${alert.locationLabel || 'Unknown'}`
+                );
+                return `sms:${targetPhone}?body=${body}`;
+              };
+
+              const buildTelegramShareHref = (alert: FailedLoginAlert) => {
+                const text = encodeURIComponent(
+                  `🚨 [Birbir Bible School ${alert.severity || 'HIGH'}] ${alert.role} (${alert.attemptedTarget}) - ${alert.reason} | Key: ${alert.maskedKey} | Loc: ${alert.locationLabel || 'Unknown'} | Browser: ${alert.deviceInfo || 'Web'}`
+                );
+                return `https://t.me/share/url?url=${encodeURIComponent('https://t.me')}&text=${text}`;
+              };
+
+              const renderEmailBadge = (alert: FailedLoginAlert) => {
+                if (alert.emailDispatchStatus === 'SENT' || alert.emailNotified) {
+                  return (
+                    <span className="inline-flex items-center gap-1 text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300 px-2 py-0.5 rounded-full">
+                      <Check className="w-3 h-3" />
+                      {t('ኢሜይል ተልኳል', 'Email Sent')}
+                    </span>
+                  );
+                }
+                return (
+                  <a
+                    href={buildMailtoHref(alert)}
+                    className="inline-flex items-center gap-1 text-[10px] font-bold bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 px-2 py-0.5 rounded-full"
+                    title={t('በኢሜይል መተግበሪያ ወደ gela.desta@gmail.com ላክ', 'Forward alert via mail app to gela.desta@gmail.com')}
+                  >
+                    <Mail className="w-3 h-3" />
+                    {alert.emailDispatchStatus === 'FAILED'
+                      ? t('ኢሜይል አልተሳካም (Forward)', 'Failed (Forward)')
+                      : t('በእጅ ላክ (Mailto)', 'Forward Email')}
+                  </a>
+                );
+              };
+
+              const renderSmsBadge = (alert: FailedLoginAlert) => {
+                if (alert.smsDispatchStatus === 'SENT' || alert.smsNotified) {
+                  return (
+                    <span className="inline-flex items-center gap-1 text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300 px-2 py-0.5 rounded-full">
+                      <Check className="w-3 h-3" />
+                      {t('SMS ተልኳል (0925701628)', 'SMS Sent')}
+                    </span>
+                  );
+                }
+                return (
+                  <a
+                    href={buildSmsHref(alert)}
+                    className="inline-flex items-center gap-1 text-[10px] font-bold bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 px-2 py-0.5 rounded-full"
+                    title={t('በSMS መተግበሪያ ወደ 0925701628 ላክ', 'Forward alert via SMS app to 0925701628')}
+                  >
+                    <MessageSquare className="w-3 h-3" />
+                    {alert.smsDispatchStatus === 'FAILED'
+                      ? t('SMS አልተሳካም (Forward)', 'SMS Failed')
+                      : t('በSMS ላክ (0925701628)', 'Send SMS')}
+                  </a>
+                );
+              };
+
+              const renderTelegramBadge = (alert: FailedLoginAlert) => {
+                if (alert.telegramDispatchStatus === 'SENT' || alert.telegramNotified) {
+                  return (
+                    <span className="inline-flex items-center gap-1 text-[10px] font-bold bg-sky-100 text-sky-900 border border-sky-300 px-2 py-0.5 rounded-full">
+                      <Check className="w-3 h-3" />
+                      {t('Telegram ተልኳል', 'Telegram Sent')}
+                    </span>
+                  );
+                }
+                return (
+                  <a
+                    href={buildTelegramShareHref(alert)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-[10px] font-bold bg-sky-50 hover:bg-sky-100 text-sky-900 border border-sky-300 px-2 py-0.5 rounded-full"
+                    title={t('በቴሌግራም መልዕክቱን አጋራ/ላክ', 'Share alert on Telegram')}
+                  >
+                    <Send className="w-3 h-3" />
+                    {alert.telegramDispatchStatus === 'FAILED'
+                      ? t('Telegram አልተሳካም (Share)', 'Telegram Failed')
+                      : t('በTelegram ላክ', 'Share Telegram')}
+                  </a>
+                );
+              };
+
               return (
                 <>
                   {/* Mobile cards (< md) */}
@@ -1668,10 +2349,23 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                         }`}
                       >
                         <div className="flex items-start justify-between gap-2">
-                          <div className="flex items-center gap-2 flex-wrap">
+                          <div className="flex items-center gap-1.5 flex-wrap">
                             {!alert.read && (
                               <span className="bg-rose-600 text-white text-[10px] font-black px-2 py-0.5 rounded-full">
                                 {t('አዲስ', 'NEW')}
+                              </span>
+                            )}
+                            {alert.severity && (
+                              <span
+                                className={`text-[10px] font-black px-2 py-0.5 rounded-full ${
+                                  alert.severity === 'CRITICAL'
+                                    ? 'bg-rose-900 text-amber-300'
+                                    : alert.severity === 'HIGH'
+                                    ? 'bg-amber-600 text-white'
+                                    : 'bg-slate-200 text-slate-700'
+                                }`}
+                              >
+                                {alert.severity}
                               </span>
                             )}
                             <span className="bg-slate-800 text-amber-300 text-[10px] font-bold px-2 py-0.5 rounded-lg">
@@ -1688,12 +2382,30 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                           {formatAlertReason(alert.reason)}
                         </div>
 
+                        <div className="text-[11px] text-slate-700 space-y-0.5">
+                          {alert.locationLabel && (
+                            <div className="flex items-center gap-1">
+                              <MapPin className="w-3 h-3 text-rose-600 shrink-0" />
+                              <span>{alert.locationLabel}</span>
+                            </div>
+                          )}
+                          {alert.email && (
+                            <div className="flex items-center gap-1">
+                              <Mail className="w-3 h-3 text-emerald-700 shrink-0" />
+                              <span>{alert.email}</span>
+                            </div>
+                          )}
+                        </div>
+
                         <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 pt-1 border-t border-slate-200/70">
                           <div className="flex items-center gap-2 flex-wrap">
                             <span>{t('የገባ ቁልፍ:', 'Entered:')}</span>
                             <span className="font-mono font-bold bg-white px-2 py-0.5 rounded border border-slate-200 text-rose-700">
                               {alert.maskedKey}
                             </span>
+                            {renderEmailBadge(alert)}
+                            {renderSmsBadge(alert)}
+                            {renderTelegramBadge(alert)}
                             {alert.browserId && (
                               <span
                                 className={`font-mono text-[10px] px-1.5 py-0.5 rounded border ${
@@ -1771,11 +2483,11 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                         <tr>
                           <th className="p-3">{t('ሁኔታ', 'Status')}</th>
                           <th className="p-3">{t('ቀንና ሰዓት', 'Time')}</th>
-                          <th className="p-3">{t('የተሞከረው ሚና', 'Target Role')}</th>
-                          <th className="p-3">{t('ዒላማ መለያ / ስም', 'Target Account')}</th>
-                          <th className="p-3">{t('ምክንያት', 'Reason')}</th>
-                          <th className="p-3">{t('የተሞከረ ሚስጥር ቁጥር', 'Attempted Key')}</th>
+                          <th className="p-3">{t('ሚናና ዒላማ', 'Role & Target')}</th>
+                          <th className="p-3">{t('ምክንያትና ቁልፍ', 'Reason & Key')}</th>
+                          <th className="p-3">{t('አካባቢና ኢሜይል', 'Location & Email')}</th>
                           <th className="p-3">{t('መሣሪያ / አሳሽ', 'Device / Browser')}</th>
+                          <th className="p-3">{t('ኢሜይል / SMS / Telegram', 'Alerts (Email / SMS / TG)')}</th>
                           <th className="p-3 text-right">{t('ተግባር', 'Action')}</th>
                         </tr>
                       </thead>
@@ -1786,29 +2498,58 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                             className={alert.read ? 'hover:bg-slate-50/70' : 'bg-rose-50/70 hover:bg-rose-50'}
                           >
                             <td className="p-3 whitespace-nowrap">
-                              {alert.read ? (
-                                <span className="inline-flex items-center gap-1 text-[10px] font-bold bg-slate-200 text-slate-700 px-2 py-0.5 rounded-full">
-                                  <Check className="w-3 h-3" />
-                                  {t('የታየ', 'Read')}
-                                </span>
-                              ) : (
-                                <span className="inline-flex items-center gap-1 text-[10px] font-black bg-rose-600 text-white px-2 py-0.5 rounded-full">
-                                  <AlertTriangle className="w-3 h-3" />
-                                  {t('አዲስ ማሳወቂያ', 'UNREAD')}
-                                </span>
-                              )}
+                              <div className="flex flex-col gap-1 items-start">
+                                {alert.read ? (
+                                  <span className="inline-flex items-center gap-1 text-[10px] font-bold bg-slate-200 text-slate-700 px-2 py-0.5 rounded-full">
+                                    <Check className="w-3 h-3" />
+                                    {t('የታየ', 'Read')}
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center gap-1 text-[10px] font-black bg-rose-600 text-white px-2 py-0.5 rounded-full">
+                                    <AlertTriangle className="w-3 h-3" />
+                                    {t('አዲስ ማሳወቂያ', 'UNREAD')}
+                                  </span>
+                                )}
+                                {alert.severity && (
+                                  <span
+                                    className={`text-[9px] font-black px-1.5 py-0.5 rounded ${
+                                      alert.severity === 'CRITICAL'
+                                        ? 'bg-rose-900 text-amber-300'
+                                        : alert.severity === 'HIGH'
+                                        ? 'bg-amber-600 text-white'
+                                        : 'bg-slate-200 text-slate-700'
+                                    }`}
+                                  >
+                                    {alert.severity}
+                                  </span>
+                                )}
+                              </div>
                             </td>
                             <td className="p-3 font-mono text-[11px] whitespace-nowrap text-slate-600">
                               {new Date(alert.timestampMs).toLocaleString(lang === 'en' ? 'en-US' : 'am-ET')}
                             </td>
-                            <td className="p-3 whitespace-nowrap">
+                            <td className="p-3">
                               <span className="bg-slate-800 text-amber-300 text-[10px] font-bold px-2 py-0.5 rounded-lg">
                                 {formatRole(alert.role, lang)}
                               </span>
+                              <div className="font-bold text-slate-900 mt-1">{formatAlertTarget(alert)}</div>
                             </td>
-                            <td className="p-3 font-bold text-slate-900">{formatAlertTarget(alert)}</td>
-                            <td className="p-3 font-semibold text-rose-700">{formatAlertReason(alert.reason)}</td>
-                            <td className="p-3 font-mono text-rose-700 font-bold">{alert.maskedKey}</td>
+                            <td className="p-3">
+                              <div className="font-semibold text-rose-700">{formatAlertReason(alert.reason)}</div>
+                              <div className="font-mono text-[11px] text-rose-800 font-bold mt-0.5">{alert.maskedKey}</div>
+                            </td>
+                            <td className="p-3 text-[11px]">
+                              <div className="flex items-center gap-1 text-slate-700">
+                                <MapPin className="w-3 h-3 text-rose-600 shrink-0" />
+                                <span>{alert.locationLabel || '—'}</span>
+                              </div>
+                              {alert.email && (
+                                <div className="flex items-center gap-1 text-emerald-800 font-semibold mt-0.5">
+                                  <Mail className="w-3 h-3 shrink-0" />
+                                  <span>{alert.email}</span>
+                                </div>
+                              )}
+                            </td>
                             <td className="p-3 text-[11px] text-slate-500">
                               <div className="flex flex-col gap-0.5">
                                 <span>{alert.deviceInfo || '—'}</span>
@@ -1827,6 +2568,13 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                                       : alert.browserId.slice(0, 14)}
                                   </span>
                                 )}
+                              </div>
+                            </td>
+                            <td className="p-3 whitespace-nowrap">
+                              <div className="flex flex-col items-start gap-1">
+                                {renderEmailBadge(alert)}
+                                {renderSmsBadge(alert)}
+                                {renderTelegramBadge(alert)}
                               </div>
                             </td>
                             <td className="p-3 text-right whitespace-nowrap">
@@ -2349,6 +3097,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 const isLocked = userPasswords['_locked_' + teacher] === 'true';
                 const isKeyVisible = showAllKeys || !!showKeys[teacher];
                 const teacherCourses = courses.filter((c) => c.teacher === teacher);
+                const tProfile = teacherProfiles.find((p) => p.teacherName === teacher);
 
                 return (
                   <div key={teacher} className={`p-4 rounded-2xl border shadow-xs space-y-3 ${isLocked ? 'bg-rose-50/40 border-rose-200' : 'bg-white border-slate-200'}`}>
@@ -2361,7 +3110,13 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                         </div>
                         <div className="min-w-0">
                           <p className="font-bold text-slate-900 text-sm truncate">{teacher}</p>
-                          <p className="text-[11px] text-slate-500">{t('ኮርሶች', 'Courses')}: {teacherCourses.length}</p>
+                          <p className="text-[11px] text-slate-500">
+                            {t('ኮርሶች', 'Courses')}: {teacherCourses.length}
+                            {tProfile?.graduatedSchool ? ` · ${tProfile.graduatedSchool}` : ''}
+                          </p>
+                          {tProfile?.email && (
+                            <p className="text-[10px] text-sky-700 font-mono truncate">{tProfile.email}</p>
+                          )}
                         </div>
                       </div>
                       {isLocked ? (
@@ -2413,6 +3168,25 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
 
                     <div className="flex flex-wrap items-center gap-2">
                       <button
+                        onClick={() => setAdminTab('teacher_profiles')}
+                        className="inline-flex items-center justify-center gap-1 bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 text-xs px-3 py-2 rounded-xl font-bold cursor-pointer min-h-[38px]"
+                      >
+                        <Building2 className="w-3.5 h-3.5" />
+                        <span>{t('ፕሮፋይል', 'Profile')}</span>
+                      </button>
+                      {tProfile?.email && (() => {
+                        const teacherEmail = tProfile.email;
+                        return (
+                          <button
+                            onClick={() => setEmailModalRecipients([{ name: teacher, email: teacherEmail, role: 'TEACHER' }])}
+                            className="inline-flex items-center justify-center gap-1 bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-200 text-xs px-3 py-2 rounded-xl font-bold cursor-pointer min-h-[38px]"
+                          >
+                            <Mail className="w-3.5 h-3.5" />
+                            <span>{t('ኢሜይል', 'Email')}</span>
+                          </button>
+                        );
+                      })()}
+                      <button
                         onClick={() => onOpenPasswordModal(teacher, teacher)}
                         className="flex-1 inline-flex items-center justify-center gap-1 bg-amber-500 hover:bg-amber-600 text-white text-xs px-3 py-2 rounded-xl font-bold cursor-pointer min-h-[38px]"
                       >
@@ -2462,6 +3236,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                       const isLocked = userPasswords['_locked_' + teacher] === 'true';
                       const isKeyVisible = showAllKeys || !!showKeys[teacher];
                       const teacherCourses = courses.filter((c) => c.teacher === teacher);
+                      const tProfile = teacherProfiles.find((p) => p.teacherName === teacher);
 
                       return (
                         <tr key={teacher} className={`hover:bg-slate-50/80 transition-colors ${isLocked ? 'bg-rose-50/30' : ''}`}>
@@ -2475,7 +3250,13 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                               </div>
                               <div>
                                 <span className="font-bold text-slate-900 block">{teacher}</span>
-                                <span className="text-[10px] text-slate-400">{t('የመግቢያ ስም', 'Login')}: {teacher}</span>
+                                <span className="text-[10px] text-slate-400 block">{t('የመግቢያ ስም', 'Login')}: {teacher}</span>
+                                {tProfile?.graduatedSchool && (
+                                  <span className="text-[10px] text-teal-700 font-semibold block">{tProfile.graduatedSchool}</span>
+                                )}
+                                {tProfile?.email && (
+                                  <span className="text-[10px] text-sky-700 font-mono block">{tProfile.email}</span>
+                                )}
                               </div>
                             </div>
                           </td>
@@ -2549,6 +3330,28 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                           </td>
                           <td className="p-3.5 text-right space-x-1.5 space-x-reverse whitespace-nowrap">
                             <button
+                              onClick={() => setAdminTab('teacher_profiles')}
+                              className="inline-flex items-center gap-1 bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 text-[11px] px-2 py-1.5 rounded-lg font-bold transition-colors cursor-pointer"
+                              title={t('የመምህር ፕሮፋይል እና ሰነዶች', 'Teacher Profile & Documents')}
+                            >
+                              <Building2 className="w-3 h-3" />
+                              <span>{t('ፕሮፋይል', 'Profile')}</span>
+                            </button>
+
+                            {tProfile?.email && (() => {
+                              const teacherEmail = tProfile.email;
+                              return (
+                                <button
+                                  onClick={() => setEmailModalRecipients([{ name: teacher, email: teacherEmail, role: 'TEACHER' }])}
+                                  className="inline-flex items-center gap-1 bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-200 text-[11px] px-2 py-1.5 rounded-lg font-bold transition-colors cursor-pointer"
+                                  title={t('ለመምህሩ ኢሜይል ላክ', 'Email Instructor')}
+                                >
+                                  <Mail className="w-3 h-3" />
+                                </button>
+                              );
+                            })()}
+
+                            <button
                               onClick={() => onOpenPasswordModal(teacher, teacher)}
                               className="inline-flex items-center gap-1 bg-amber-500 hover:bg-amber-600 text-white text-[11px] px-2.5 py-1.5 rounded-lg font-bold shadow-xs transition-colors cursor-pointer"
                               title={t('ቁልፍ ቀይር', 'Change Key')}
@@ -2590,6 +3393,24 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
           </div>
         );
       })()}
+
+      {/* TAB: Teacher Profiles, Graduated School & Credential Documents */}
+      {adminTab === 'teacher_profiles' && (
+        <TeacherProfilesManager
+          teachers={teachers}
+          courses={courses}
+          teacherProfiles={teacherProfiles}
+          onSaveTeacherProfile={onSaveTeacherProfile || (() => {})}
+          onOpenAddTeacher={() => {
+            setNewTeacherName('');
+            setNewTeacherCustomKey('');
+            setShowAddTeacherModal(true);
+          }}
+          portalRole="ADMIN"
+          senderName={adminDisplayName}
+          showNotify={showNotify || (() => {})}
+        />
+      )}
 
       {/* TAB 2: Courses */}
       {adminTab === 'courses' && (
@@ -2744,60 +3565,53 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
               const criteria = getCourseAssessmentItems(adminSelectedCourse);
               const totalWeight = criteria.reduce((sum, it) => sum + (Number(it.max) || 0), 0);
 
-              return isMobileViewport ? (
-                <div className="space-y-3">
-                  {adminEnrolledStudents.map((s) => (
-                    <StandardGradeMobileCard
-                      key={s.uid}
-                      student={s}
-                      breakdown={adminLocalGrades[s.uid]}
-                      criteria={criteria}
-                      onScoreChange={handleAdminScoreChange}
-                    />
-                  ))}
-                </div>
-              ) : (
-                <div className="overflow-x-auto max-h-96 overflow-y-auto border border-slate-200 rounded-2xl">
-                  <table className="w-full text-left text-xs text-slate-600">
-                    <thead className="bg-slate-100/95 sticky top-0 font-bold uppercase text-[10px] z-20">
-                      <tr>
-                        <th className="p-2.5 bg-slate-100">{t('ID', 'ID')}</th>
-                        <th className="p-2.5 bg-slate-100 sticky left-0 z-20 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.08)]">{t('የተማሪ ስም', 'Student Name')}</th>
-                        {criteria.map((it, idx) => {
-                          const color = getCriterionColor(idx);
-                          return (
-                            <th
-                              key={it.id}
-                              className={`p-2.5 text-center min-w-[75px] ${color.headerBg} border-b-2 ${color.headerBorder}`}
-                            >
-                              <span className="block font-bold truncate max-w-[80px]">{formatCriterionLabel(it.label, lang)}</span>
-                              <span className="block text-[9px] font-mono font-black">({it.max}%)</span>
-                            </th>
-                          );
-                        })}
-                        <th className="p-2.5 text-center bg-emerald-100/70 text-emerald-950 border-b-2 border-emerald-500 font-black">
-                          {t('ድምር', 'Total')} ({totalWeight}%)
-                        </th>
-                        <th className="p-2.5 text-center bg-amber-100/70 text-amber-950 border-b-2 border-amber-500 font-black">
-                          {t('ፊደል', 'Letter')}
-                        </th>
-                        <th className="p-2.5 text-center bg-slate-100 text-slate-800">{t('ነጥብ', 'Points')}</th>
-                      </tr>
-                    </thead>
-                    <tbody ref={adminTbodyRef} className="divide-y divide-slate-100">
-                      {adminEnrolledStudents.map((s, idx) => (
-                        <StandardGradeDesktopRow
-                          key={s.uid}
-                          student={s}
-                          rowIndex={idx}
-                          breakdown={adminLocalGrades[s.uid]}
-                          criteria={criteria}
-                          onScoreChange={handleAdminScoreChange}
-                          onCellKeyDown={handleAdminCellKeyDown}
-                        />
-                      ))}
-                    </tbody>
-                  </table>
+              return (
+                <div className="space-y-2">
+                  <div className="md:hidden bg-amber-50/90 border border-amber-200 rounded-xl px-3 py-1.5 text-[11px] font-bold text-amber-950">
+                    ↔ {t('ውጤቶችን በመስመር ወደ ታች እና ወደ ጎን እያንሸራተቱ ይሙሉ', 'Scroll down row by row & swipe sideways for all scores')}
+                  </div>
+                  <div className="grade-entry-scroll max-h-[62vh] md:max-h-96 border border-slate-200 rounded-2xl">
+                    <table className="grade-entry-table w-full text-left text-xs text-slate-600">
+                      <thead className="bg-slate-100 sticky top-0 font-bold uppercase text-[10px] z-20">
+                        <tr>
+                          <th className="p-2 sm:p-2.5 bg-slate-100 whitespace-nowrap">{t('ID', 'ID')}</th>
+                          <th className="p-2 sm:p-2.5 bg-slate-100 sticky left-0 z-30 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.08)] max-w-[130px] sm:max-w-[220px] md:max-w-none truncate">{t('የተማሪ ስም', 'Student Name')}</th>
+                          {criteria.map((it, idx) => {
+                            const color = getCriterionColor(idx);
+                            return (
+                              <th
+                                key={it.id}
+                                className={`p-2 sm:p-2.5 text-center min-w-[75px] ${color.headerBg} border-b-2 ${color.headerBorder}`}
+                              >
+                                <span className="block font-bold truncate max-w-[80px]">{formatCriterionLabel(it.label, lang)}</span>
+                                <span className="block text-[9px] font-mono font-black">({it.max}%)</span>
+                              </th>
+                            );
+                          })}
+                          <th className="p-2 sm:p-2.5 text-center bg-emerald-100/70 text-emerald-950 border-b-2 border-emerald-500 font-black whitespace-nowrap">
+                            {t('ድምር', 'Total')} ({totalWeight}%)
+                          </th>
+                          <th className="p-2 sm:p-2.5 text-center bg-amber-100/70 text-amber-950 border-b-2 border-amber-500 font-black whitespace-nowrap">
+                            {t('ፊደል', 'Letter')}
+                          </th>
+                          <th className="p-2 sm:p-2.5 text-center bg-slate-100 text-slate-800 whitespace-nowrap">{t('ነጥብ', 'Points')}</th>
+                        </tr>
+                      </thead>
+                      <tbody ref={adminTbodyRef} className="divide-y divide-slate-100">
+                        {adminEnrolledStudents.map((s, idx) => (
+                          <StandardGradeDesktopRow
+                            key={s.uid}
+                            student={s}
+                            rowIndex={idx}
+                            breakdown={adminLocalGrades[s.uid]}
+                            criteria={criteria}
+                            onScoreChange={handleAdminScoreChange}
+                            onCellKeyDown={handleAdminCellKeyDown}
+                          />
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
               );
             })()}
@@ -2847,6 +3661,27 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                     <span>{t('አዲስ ተማሪ ጨምር', 'Add New Student')}</span>
                   </button>
                 )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const withEmails = sortedFilteredStudents
+                      .filter((st) => Boolean(st.email && st.email.trim()))
+                      .map((st) => ({ name: st.name, email: st.email!.trim(), role: 'STUDENT' as const }));
+                    if (withEmails.length === 0) {
+                      showNotify?.(
+                        t('ኢሜይል የተመዘገበላቸው ተማሪዎች የሉም፤ "ስም አርም" የሚለውን ተጭነው ኢሜይል ያያይዙ!', 'No filtered students have an email attached yet. Click Edit on a student to add their email.'),
+                        'warning'
+                      );
+                      return;
+                    }
+                    setEmailModalRecipients(withEmails);
+                  }}
+                  className="inline-flex items-center gap-1.5 bg-sky-600 hover:bg-sky-700 text-white text-xs px-3 py-2 rounded-xl font-bold shadow-sm transition-all cursor-pointer min-h-[38px]"
+                >
+                  <Send className="w-3.5 h-3.5 shrink-0" />
+                  <span>{t('ለተማሪዎች መረጃ ላክ (Email)', 'Email Students')}</span>
+                </button>
 
                 <button
                   type="button"
@@ -2924,6 +3759,9 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                         <p className="text-[11px] font-mono text-slate-500">
                           ID: {s.id} • {formatGender(s.gender, lang)} • {formatCalendarYear(s.admissionYear || '2019', lang)}
                         </p>
+                        <p className="text-[10px] font-mono mt-0.5 truncate text-sky-700">
+                          {s.email ? `✉️ ${s.email}` : t('✉️ ኢሜይል አልተያያዘም', '✉️ No email attached')}
+                        </p>
                       </div>
                       <span className={`px-2 py-0.5 rounded text-[10px] font-bold shrink-0 ${
                         s.program === 'Degree' ? 'bg-indigo-100 text-indigo-800' : 'bg-emerald-100 text-emerald-800'
@@ -2976,6 +3814,21 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                         {t('ቁልፍ ቀይር', 'Change Key')}
                       </button>
                       <button
+                        onClick={() => {
+                          if (s.email && s.email.trim()) {
+                            setEmailModalRecipients([{ name: s.name, email: s.email.trim(), role: 'STUDENT' }]);
+                          } else {
+                            onOpenEditStudent?.(s);
+                          }
+                        }}
+                        className={`flex-1 text-white text-xs px-2.5 py-2 rounded-xl font-bold inline-flex items-center justify-center gap-1 cursor-pointer min-h-[38px] ${
+                          s.email ? 'bg-sky-600 hover:bg-sky-700' : 'bg-slate-600 hover:bg-slate-700'
+                        }`}
+                      >
+                        <Mail className="w-3.5 h-3.5" />
+                        <span>{s.email ? t('መረጃ ላክ', 'Email') : t('ኢሜይል አያይዝ', 'Add Email')}</span>
+                      </button>
+                      <button
                         onClick={() => onSelectPrintTranscript(s)}
                         className="flex-1 bg-emerald-700 hover:bg-emerald-800 text-white text-xs px-2.5 py-2 rounded-xl font-bold cursor-pointer min-h-[38px]"
                       >
@@ -3024,7 +3877,18 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                         <td className="p-2.5 font-mono font-bold text-slate-800 whitespace-nowrap">{s.id}</td>
                         <td className="p-2.5 sticky left-0 bg-white z-10 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.06)] whitespace-nowrap">
                           <span className="font-bold text-slate-900 block">{s.name}</span>
-                          <span className="text-[10px] text-slate-400">{t('የገቡበት:', 'Admitted:')} {formatCalendarYear(s.admissionYear || '2019', lang)}</span>
+                          <span className="text-[10px] text-slate-400 block">{t('የገቡበት:', 'Admitted:')} {formatCalendarYear(s.admissionYear || '2019', lang)}</span>
+                          {s.email ? (
+                            <span className="text-[10px] font-mono text-sky-700 block">✉️ {s.email}</span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => onOpenEditStudent?.(s)}
+                              className="text-[10px] text-amber-700 hover:underline cursor-pointer"
+                            >
+                              + {t('ኢሜይል አያይዝ', 'Attach Email')}
+                            </button>
+                          )}
                         </td>
                         <td className="p-2.5 text-slate-600">{formatGender(s.gender, lang)}</td>
                         <td className="p-2.5">
@@ -3106,6 +3970,22 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                             title={t('ቁልፍ ቀይር', 'Change Passkey')}
                           >
                             {t('ቁልፍ ቀይር', 'Change Key')}
+                          </button>
+                          <button
+                            onClick={() => {
+                              if (s.email && s.email.trim()) {
+                                setEmailModalRecipients([{ name: s.name, email: s.email.trim(), role: 'STUDENT' }]);
+                              } else {
+                                onOpenEditStudent?.(s);
+                              }
+                            }}
+                            className={`text-white text-[10px] px-2.5 py-1 rounded-lg font-bold cursor-pointer inline-flex items-center gap-1 ${
+                              s.email ? 'bg-sky-600 hover:bg-sky-700' : 'bg-slate-600 hover:bg-slate-700'
+                            }`}
+                            title={s.email ? t(`ወደ ${s.email} መረጃ ላክ`, `Send info to ${s.email}`) : t('ኢሜይል አያይዝ', 'Attach Email')}
+                          >
+                            <Mail className="w-3 h-3" />
+                            <span>{s.email ? t('መረጃ ላክ', 'Email') : t('ኢሜይል', '+Email')}</span>
                           </button>
                           <button
                             onClick={() => onSelectPrintTranscript(s)}
@@ -3481,6 +4361,16 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
             </form>
           </div>
         </div>
+      )}
+      {/* Send Email Modal for Students & Instructors */}
+      {emailModalRecipients && (
+        <SendEmailModal
+          recipients={emailModalRecipients}
+          senderName={adminDisplayName}
+          senderRole="ADMIN"
+          onClose={() => setEmailModalRecipients(null)}
+          showNotify={showNotify || (() => {})}
+        />
       )}
     </div>
   );

@@ -62,8 +62,7 @@ import { ExcelUploadModal } from './ExcelUploadModal.tsx';
 import { CourseGradeReportPdfModal } from './CourseGradeReportPdfModal.tsx';
 import { BatchScoreFillModal } from './BatchScoreFillModal.tsx';
 import { syncGradesToFirestore } from '../services/firebaseSync.ts';
-import { useIsMobile } from '../utils/useIsMobile.ts';
-import { TeacherGradeDesktopRow, TeacherGradeMobileCard } from './GradeEntryRows.tsx';
+import { TeacherGradeDesktopRow } from './GradeEntryRows.tsx';
 import {
   useLanguage,
   formatProgram,
@@ -127,8 +126,6 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = ({
   const [selectedAcademicYearFilter, setSelectedAcademicYearFilter] = useState<string>('ALL');
   const [selectedSemesterFilter, setSelectedSemesterFilter] = useState<string>('ALL');
   const [selectedTeacherFilter, setSelectedTeacherFilter] = useState<string>('ALL');
-
-  const isMobileViewport = useIsMobile();
 
   const teacherCourses: Course[] = useMemo(() => {
     return isElevatedRole
@@ -1855,33 +1852,19 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = ({
               </span>
             </div>
 
-            {/* Mobile OR Desktop Grade Grid (mounts only active layout for 0ms typing speed) */}
-            {isMobileViewport ? (
-              <div className="space-y-3">
-                {enrolledStudents.map((s, idx) => (
-                  <TeacherGradeMobileCard
-                    key={s.uid}
-                    student={s}
-                    rowIndex={idx}
-                    breakdown={localGrades[s.uid]}
-                    activeItems={activeItems}
-                    totalActiveWeight={totalActiveWeight}
-                    onCriterionScoreChange={handleCriterionScoreChange}
-                    onCustomTotalChange={handleCustomTotalChange}
-                    onCustomLetterChange={handleCustomLetterChange}
-                    onCustomDescChange={handleCustomDescChange}
-                    onCellKeyDown={handleCellKeyDown}
-                  />
-                ))}
-              </div>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs text-slate-600">
-                  <thead className="bg-slate-50 text-slate-700 font-bold uppercase text-[10px] rounded-lg">
-                    <tr>
-                      <th className="p-2.5 border-b border-slate-200 bg-slate-100">{t('ተ.ቁ', 'No.')}</th>
-                      <th className="p-2.5 border-b border-slate-200 bg-slate-100">ID No</th>
-                      <th className="p-2.5 border-b border-slate-200 bg-slate-100 sticky left-0 z-20 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.08)]">{t('የተማሪ ስም', 'Student Name')}</th>
+            {/* Mobile horizontal-scroll hint (row-by-row table is active on all devices & browsers) */}
+            <div className="md:hidden bg-amber-50/90 border border-amber-200 rounded-xl px-3 py-1.5 text-[11px] font-bold text-amber-950 flex items-center justify-between gap-2">
+              <span>↔ {t('ውጤቶችን በመስመር ወደ ታች እና ወደ ጎን እያንሸራተቱ ይሙሉ', 'Scroll down row by row & swipe sideways for all scores')}</span>
+            </div>
+
+            {/* Universal Row-by-Row Grade Table (all mobile phones, computers & browsers) */}
+            <div className="grade-entry-scroll max-h-[68vh] md:max-h-none border border-slate-200 rounded-2xl">
+              <table className="grade-entry-table w-full text-left text-xs text-slate-600">
+                <thead className="bg-slate-100 sticky top-0 text-slate-700 font-bold uppercase text-[10px] z-20">
+                  <tr>
+                    <th className="p-2 sm:p-2.5 border-b border-slate-200 bg-slate-100 whitespace-nowrap">{t('ተ.ቁ', 'No.')}</th>
+                    <th className="p-2 sm:p-2.5 border-b border-slate-200 bg-slate-100 whitespace-nowrap">ID No</th>
+                    <th className="p-2 sm:p-2.5 border-b border-slate-200 bg-slate-100 sticky left-0 z-30 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.08)] max-w-[130px] sm:max-w-[220px] md:max-w-none truncate">{t('የተማሪ ስም', 'Student Name')}</th>
                       
                       {/* Dynamic Criteria Headers */}
                       {activeItems.map((item, idx) => {
@@ -2013,7 +1996,6 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = ({
                   </tbody>
                 </table>
               </div>
-            )}
 
             <div className="pt-3 border-t flex flex-wrap justify-between items-center gap-3">
               <span className="text-xs text-slate-500 font-semibold">

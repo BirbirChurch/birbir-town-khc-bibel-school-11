@@ -14,7 +14,7 @@ import {
   Unsubscribe
 } from 'firebase/firestore';
 import { db, firebaseConfig, auth } from '../firebase.ts';
-import { BlockedBrowserRecord, Course, FailedLoginAlert, GradeBreakdown, OfficialSignaturesConfig, SemesterReleaseConfig, Student } from '../types.ts';
+import { ActiveSessionRecord, BlockedBrowserRecord, Course, FailedLoginAlert, GradeBreakdown, OfficialSignaturesConfig, SemesterReleaseConfig, Student, TeacherDocument, TeacherProfile } from '../types.ts';
 
 // Startup Firestore connectivity probe
 async function testConnection() {
@@ -731,6 +731,45 @@ function sanitizeSecurityAlertPayload(alert: FailedLoginAlert): FailedLoginAlert
   if (alert.browserId) {
     out.browserId = String(alert.browserId).replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 128);
   }
+  if (alert.browserName) {
+    out.browserName = String(alert.browserName).slice(0, 120);
+  }
+  if (alert.locationLabel) {
+    out.locationLabel = String(alert.locationLabel).slice(0, 200);
+  }
+  if (alert.email) {
+    out.email = String(alert.email).slice(0, 160);
+  }
+  if (alert.severity) {
+    out.severity = alert.severity;
+  }
+  if (typeof alert.emailNotified === 'boolean') {
+    out.emailNotified = alert.emailNotified;
+  }
+  if (alert.emailDispatchStatus) {
+    out.emailDispatchStatus = alert.emailDispatchStatus;
+  }
+  if (alert.emailTarget) {
+    out.emailTarget = String(alert.emailTarget).slice(0, 160);
+  }
+  if (typeof alert.smsNotified === 'boolean') {
+    out.smsNotified = alert.smsNotified;
+  }
+  if (alert.smsDispatchStatus) {
+    out.smsDispatchStatus = alert.smsDispatchStatus;
+  }
+  if (alert.smsTarget) {
+    out.smsTarget = String(alert.smsTarget).slice(0, 32);
+  }
+  if (typeof alert.telegramNotified === 'boolean') {
+    out.telegramNotified = alert.telegramNotified;
+  }
+  if (alert.telegramDispatchStatus) {
+    out.telegramDispatchStatus = alert.telegramDispatchStatus;
+  }
+  if (alert.telegramTarget) {
+    out.telegramTarget = String(alert.telegramTarget).slice(0, 64);
+  }
   return out;
 }
 
@@ -742,6 +781,44 @@ export async function recordSecurityAlertToFirestore(alert: FailedLoginAlert): P
     return { success: true };
   } catch (e: any) {
     handleFirestoreError(e, OperationType.CREATE, path);
+    return { success: false, error: e?.message || String(e) };
+  }
+}
+
+export async function updateSecurityAlertEmailStatusInFirestore(
+  alertId: string,
+  status: 'SENT' | 'PENDING_CONFIG' | 'FAILED',
+  emailTarget: string,
+  sms?: {
+    status: 'SENT' | 'PENDING_CONFIG' | 'FAILED';
+    targetPhone: string;
+  },
+  telegram?: {
+    status: 'SENT' | 'PENDING_CONFIG' | 'FAILED';
+    target: string;
+  }
+): Promise<{ success: boolean; error?: string }> {
+  const path = `security_alerts/${alertId}`;
+  try {
+    const patch: Record<string, unknown> = {
+      emailNotified: status === 'SENT',
+      emailDispatchStatus: status,
+      emailTarget: String(emailTarget || 'gela.desta@gmail.com').slice(0, 160)
+    };
+    if (sms) {
+      patch.smsNotified = sms.status === 'SENT';
+      patch.smsDispatchStatus = sms.status;
+      patch.smsTarget = String(sms.targetPhone || '+251925701628').slice(0, 32);
+    }
+    if (telegram) {
+      patch.telegramNotified = telegram.status === 'SENT';
+      patch.telegramDispatchStatus = telegram.status;
+      patch.telegramTarget = String(telegram.target || 'Telegram Admin').slice(0, 64);
+    }
+    await updateDoc(doc(db, 'security_alerts', alertId), patch);
+    return { success: true };
+  } catch (e: any) {
+    handleFirestoreError(e, OperationType.UPDATE, path);
     return { success: false, error: e?.message || String(e) };
   }
 }
@@ -919,6 +996,111 @@ export function subscribeToAllBlockedBrowsers(
   }
 }
 
+function sanitizeActiveSessionPayload(session: ActiveSessionRecord): ActiveSessionRecord {
+  const safeSessionId = String(session.sessionId || `sess_${Date.now()}`).replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 128);
+  const safeBrowserId = String(session.browserId || `brw_${Date.now()}`).replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 128);
+  const now = Date.now();
+  const out: ActiveSessionRecord = {
+    sessionId: safeSessionId,
+    role: session.role,
+    userId: String(session.userId || 'UNKNOWN').slice(0, 160),
+    userName: String(session.userName || 'Unknown User').slice(0, 160),
+    browserId: safeBrowserId,
+    browserName: String(session.browserName || 'Web Browser').slice(0, 120),
+    deviceInfo: String(session.deviceInfo || 'Web Browser').slice(0, 160),
+    locationLabel: String(session.locationLabel || 'Unknown Location').slice(0, 200),
+    active: Boolean(session.active),
+    loginAtIso: String(session.loginAtIso || new Date(now).toISOString()).slice(0, 64),
+    loginAtMs: Number.isFinite(session.loginAtMs) && session.loginAtMs > 0 ? session.loginAtMs : now,
+    lastSeenIso: String(session.lastSeenIso || new Date(now).toISOString()).slice(0, 64),
+    lastSeenMs: Number.isFinite(session.lastSeenMs) && session.lastSeenMs > 0 ? session.lastSeenMs : now
+  };
+  if (session.program === 'Degree' || session.program === 'Diploma') {
+    out.program = session.program;
+  }
+  if (session.email) {
+    out.email = String(session.email).slice(0, 160);
+  }
+  if (session.osName) {
+    out.osName = String(session.osName).slice(0, 64);
+  }
+  if (session.deviceType === 'Mobile' || session.deviceType === 'Tablet' || session.deviceType === 'Desktop') {
+    out.deviceType = session.deviceType;
+  }
+  if (session.countryCode) {
+    out.countryCode = String(session.countryCode).slice(0, 16);
+  }
+  if (session.timezone) {
+    out.timezone = String(session.timezone).slice(0, 80);
+  }
+  if (session.ipMasked) {
+    out.ipMasked = String(session.ipMasked).slice(0, 64);
+  }
+  return out;
+}
+
+export async function upsertActiveSessionToFirestore(session: ActiveSessionRecord): Promise<{ success: boolean; error?: string }> {
+  const payload = sanitizeActiveSessionPayload(session);
+  const path = `active_sessions/${payload.sessionId}`;
+  try {
+    await setDoc(doc(db, 'active_sessions', payload.sessionId), payload);
+    return { success: true };
+  } catch (e: any) {
+    handleFirestoreError(e, OperationType.WRITE, path);
+    return { success: false, error: e?.message || String(e) };
+  }
+}
+
+export async function markActiveSessionEndedInFirestore(session: ActiveSessionRecord): Promise<{ success: boolean; error?: string }> {
+  const now = Date.now();
+  return upsertActiveSessionToFirestore({
+    ...session,
+    active: false,
+    lastSeenIso: new Date(now).toISOString(),
+    lastSeenMs: now
+  });
+}
+
+export async function deleteActiveSessionFromFirestore(sessionId: string): Promise<{ success: boolean; error?: string }> {
+  const safeId = sessionId.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 128);
+  const path = `active_sessions/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'active_sessions', safeId));
+    return { success: true };
+  } catch (e: any) {
+    handleFirestoreError(e, OperationType.DELETE, path);
+    return { success: false, error: e?.message || String(e) };
+  }
+}
+
+export function subscribeToActiveSessions(
+  onSessionsChange: (sessions: ActiveSessionRecord[]) => void
+): () => void {
+  const path = 'active_sessions';
+  try {
+    const q = query(collection(db, path), orderBy('lastSeenMs', 'desc'), limit(100));
+    return onSnapshot(
+      q,
+      (snapshot) => {
+        const list: ActiveSessionRecord[] = [];
+        snapshot.forEach((docSnap) => {
+          const data = docSnap.data() as ActiveSessionRecord;
+          if (data && data.sessionId) {
+            list.push(data);
+          }
+        });
+        onSessionsChange(list);
+      },
+      (err) => {
+        handleFirestoreError(err, OperationType.LIST, path);
+      }
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+    return () => {};
+  }
+}
+
 export async function syncAutoBlockThresholdToFirestore(threshold: number): Promise<{ success: boolean; error?: string }> {
   try {
     await setDoc(doc(db, 'system_state', 'meta'), { autoBlockThreshold: threshold }, { merge: true });
@@ -941,5 +1123,126 @@ export async function fetchAutoBlockThresholdFromFirestore(): Promise<number | n
     return null;
   }
 }
+
+export function makeTeacherProfileId(teacherName: string): string {
+  const clean = String(teacherName || '').trim();
+  // Deterministic 32-bit FNV-1a hash so Amharic/Unicode teacher names map cleanly to valid Firestore doc IDs
+  let h1 = 0x811c9dc5;
+  for (let i = 0; i < clean.length; i++) {
+    h1 ^= clean.charCodeAt(i);
+    h1 = Math.imul(h1, 0x01000193);
+  }
+  const hex = (h1 >>> 0).toString(16).padStart(8, '0');
+  const asciiSlug = clean
+    .replace(/[^a-zA-Z0-9_-]/g, '')
+    .slice(0, 24);
+  return asciiSlug ? `tp_${asciiSlug}_${hex}` : `tp_${hex}_${clean.length}`;
+}
+
+export function isSafeTeacherDocumentDataUrl(url: string): boolean {
+  if (typeof url !== 'string') return false;
+  if (url.length > 600000) return false;
+  return (
+    /^data:application\/pdf;base64,[A-Za-z0-9+/=]+$/.test(url) ||
+    /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(url)
+  );
+}
+
+function sanitizeTeacherProfilePayload(profile: TeacherProfile): TeacherProfile {
+  const safeId = (profile.id || makeTeacherProfileId(profile.teacherName))
+    .replace(/[^a-zA-Z0-9_\-]/g, '_')
+    .slice(0, 128);
+  const now = Date.now();
+  const validDocs: TeacherDocument[] = Array.isArray(profile.documents)
+    ? profile.documents
+        .filter((d) => d && d.id && isSafeTeacherDocumentDataUrl(d.dataUrl))
+        .slice(0, 5)
+        .map((d) => ({
+          id: String(d.id).replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 128),
+          title: String(d.title || d.fileName || 'Document').slice(0, 160),
+          docType: ['DEGREE', 'DIPLOMA', 'TRANSCRIPT', 'CERTIFICATE', 'CV', 'OTHER'].includes(d.docType) ? d.docType : 'OTHER',
+          fileName: String(d.fileName || 'credential').slice(0, 160),
+          mimeType: ['application/pdf', 'image/jpeg', 'image/png', 'image/webp'].includes(d.mimeType)
+            ? d.mimeType
+            : 'application/pdf',
+          sizeBytes: Number.isFinite(d.sizeBytes) && d.sizeBytes >= 0 ? Math.round(d.sizeBytes) : 0,
+          dataUrl: d.dataUrl.slice(0, 600000),
+          uploadedAtIso: String(d.uploadedAtIso || new Date(now).toISOString()).slice(0, 64)
+        }))
+    : [];
+
+  const out: TeacherProfile = {
+    id: safeId,
+    teacherName: String(profile.teacherName || 'Instructor').slice(0, 160),
+    graduatedSchool: String(profile.graduatedSchool || '').slice(0, 200),
+    documents: validDocs,
+    updatedAtIso: String(profile.updatedAtIso || new Date(now).toISOString()).slice(0, 64),
+    updatedAtMs: Number.isFinite(profile.updatedAtMs) && profile.updatedAtMs > 0 ? profile.updatedAtMs : now
+  };
+  if (profile.email) out.email = String(profile.email).trim().slice(0, 160);
+  if (profile.phone) out.phone = String(profile.phone).trim().slice(0, 32);
+  if (profile.photoUrl && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(profile.photoUrl)) {
+    out.photoUrl = profile.photoUrl.slice(0, 260000);
+  }
+  if (profile.qualification) out.qualification = String(profile.qualification).trim().slice(0, 160);
+  if (profile.fieldOfStudy) out.fieldOfStudy = String(profile.fieldOfStudy).trim().slice(0, 160);
+  if (profile.graduationYear) out.graduationYear = String(profile.graduationYear).trim().slice(0, 32);
+  if (profile.bio) out.bio = String(profile.bio).trim().slice(0, 1000);
+  return out;
+}
+
+export async function upsertTeacherProfileToFirestore(profile: TeacherProfile): Promise<{ success: boolean; error?: string }> {
+  const payload = sanitizeTeacherProfilePayload(profile);
+  const path = `teacher_profiles/${payload.id}`;
+  try {
+    await setDoc(doc(db, 'teacher_profiles', payload.id), payload);
+    return { success: true };
+  } catch (e: any) {
+    handleFirestoreError(e, OperationType.WRITE, path);
+    return { success: false, error: e?.message || String(e) };
+  }
+}
+
+export async function deleteTeacherProfileFromFirestore(profileId: string): Promise<{ success: boolean; error?: string }> {
+  const safeId = profileId.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 128);
+  const path = `teacher_profiles/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'teacher_profiles', safeId));
+    return { success: true };
+  } catch (e: any) {
+    handleFirestoreError(e, OperationType.DELETE, path);
+    return { success: false, error: e?.message || String(e) };
+  }
+}
+
+export function subscribeToTeacherProfiles(
+  onProfilesChange: (profiles: TeacherProfile[]) => void
+): () => void {
+  const path = 'teacher_profiles';
+  try {
+    const q = query(collection(db, path), orderBy('updatedAtMs', 'desc'), limit(200));
+    return onSnapshot(
+      q,
+      (snapshot) => {
+        const list: TeacherProfile[] = [];
+        snapshot.forEach((docSnap) => {
+          const data = docSnap.data() as TeacherProfile;
+          if (data && data.id && data.teacherName) {
+            list.push(data);
+          }
+        });
+        onProfilesChange(list);
+      },
+      (err) => {
+        handleFirestoreError(err, OperationType.LIST, path);
+      }
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+    return () => {};
+  }
+}
+
+
 
 

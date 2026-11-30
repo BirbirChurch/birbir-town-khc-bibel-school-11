@@ -6,6 +6,7 @@ export interface CurrentUser {
   uid?: string; // unique student uid if student
   name: string;
   program?: ProgramType;
+  email?: string; // user email (entered or Google-verified)
 }
 
 export type ProgramType = 'Degree' | 'Diploma';
@@ -21,6 +22,7 @@ export interface Student {
   gender: 'ወንድ' | 'ሴት';
   program: ProgramType;
   phone?: string;
+  email?: string;
   photoUrl?: string;
   admissionYear?: string; // የገቡበት የትምህርት ዘመን (እንደ ኢትዮጵያ ዘመን አቆጣጠር - ምሳሌ: 2018, 2019 ዓ.ም)
   currentStudyYear?: number; // 1 = 1ኛ ዓመት, 2 = 2ኛ ዓመት, 3 = 3ኛ ዓመት
@@ -136,7 +138,10 @@ export type FailedLoginReason =
   | 'WRONG_PASSWORD'
   | 'INVALID_STUDENT_ID'
   | 'LOCKED_ACCOUNT'
-  | 'SYSTEM_LOCKED';
+  | 'SYSTEM_LOCKED'
+  | 'BLOCKED_BROWSER_ATTEMPT'
+  | 'BRUTE_FORCE_ATTEMPT'
+  | 'SUSPICIOUS_ACTIVITY';
 
 export interface FailedLoginAlert {
   id: string;
@@ -149,6 +154,19 @@ export interface FailedLoginAlert {
   read: boolean;
   deviceInfo?: string;
   browserId?: string;
+  browserName?: string;
+  locationLabel?: string;
+  email?: string;
+  severity?: 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
+  emailNotified?: boolean;
+  emailDispatchStatus?: 'SENT' | 'PENDING_CONFIG' | 'FAILED';
+  emailTarget?: string;
+  smsNotified?: boolean;
+  smsDispatchStatus?: 'SENT' | 'PENDING_CONFIG' | 'FAILED';
+  smsTarget?: string;
+  telegramNotified?: boolean;
+  telegramDispatchStatus?: 'SENT' | 'PENDING_CONFIG' | 'FAILED';
+  telegramTarget?: string;
 }
 
 export interface BlockedBrowserRecord {
@@ -162,4 +180,60 @@ export interface BlockedBrowserRecord {
   blockedAtMs: number;
   blockedBy: string;
 }
+
+export interface ActiveSessionRecord {
+  sessionId: string;
+  role: UserRole;
+  userId: string;
+  userName: string;
+  program?: ProgramType;
+  email?: string;
+  browserId: string;
+  browserName: string;
+  osName?: string;
+  deviceType?: 'Mobile' | 'Tablet' | 'Desktop';
+  deviceInfo: string;
+  locationLabel: string;
+  countryCode?: string;
+  timezone?: string;
+  ipMasked?: string;
+  active: boolean;
+  loginAtIso: string;
+  loginAtMs: number;
+  lastSeenIso: string;
+  lastSeenMs: number;
+}
+
+export type TeacherDocumentType = 'DEGREE' | 'DIPLOMA' | 'TRANSCRIPT' | 'CERTIFICATE' | 'CV' | 'OTHER';
+
+export type TeacherDocumentMime = 'application/pdf' | 'image/jpeg' | 'image/png' | 'image/webp';
+
+export interface TeacherDocument {
+  id: string;
+  title: string;
+  docType: TeacherDocumentType;
+  fileName: string;
+  mimeType: TeacherDocumentMime;
+  sizeBytes: number;
+  dataUrl: string;
+  uploadedAtIso: string;
+}
+
+export interface TeacherProfile {
+  id: string;
+  teacherName: string;
+  email?: string;
+  phone?: string;
+  photoUrl?: string;
+  graduatedSchool: string;
+  qualification?: string;
+  fieldOfStudy?: string;
+  graduationYear?: string;
+  bio?: string;
+  documents: TeacherDocument[];
+  updatedAtIso: string;
+  updatedAtMs: number;
+}
+
+
 

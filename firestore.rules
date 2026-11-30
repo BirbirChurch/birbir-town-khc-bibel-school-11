@@ -21,17 +21,39 @@ service cloud.firestore {
     function isValidSecurityAlert(data, alertId) {
       return data is map
         && data.keys().hasAll(['id', 'role', 'attemptedTarget', 'reason', 'maskedKey', 'timestampIso', 'timestampMs', 'read'])
-        && data.keys().hasOnly(['id', 'role', 'attemptedTarget', 'reason', 'maskedKey', 'timestampIso', 'timestampMs', 'read', 'deviceInfo', 'browserId'])
+        && data.keys().hasOnly([
+          'id', 'role', 'attemptedTarget', 'reason', 'maskedKey', 'timestampIso', 'timestampMs', 'read',
+          'deviceInfo', 'browserId', 'browserName', 'locationLabel', 'email', 'severity',
+          'emailNotified', 'emailDispatchStatus', 'emailTarget',
+          'smsNotified', 'smsDispatchStatus', 'smsTarget',
+          'telegramNotified', 'telegramDispatchStatus', 'telegramTarget'
+        ])
         && data.id is string && data.id == alertId && data.id.size() > 0 && data.id.size() <= 128
         && data.role in ['ADMIN', 'DEAN', 'REGISTRAR', 'TEACHER', 'STUDENT']
         && data.attemptedTarget is string && data.attemptedTarget.size() <= 160
-        && data.reason in ['WRONG_PASSKEY', 'WRONG_PASSWORD', 'INVALID_STUDENT_ID', 'LOCKED_ACCOUNT', 'SYSTEM_LOCKED']
+        && data.reason in [
+          'WRONG_PASSKEY', 'WRONG_PASSWORD', 'INVALID_STUDENT_ID', 'LOCKED_ACCOUNT', 'SYSTEM_LOCKED',
+          'BLOCKED_BROWSER_ATTEMPT', 'BRUTE_FORCE_ATTEMPT', 'SUSPICIOUS_ACTIVITY'
+        ]
         && data.maskedKey is string && data.maskedKey.size() <= 64
         && data.timestampIso is string && data.timestampIso.size() <= 64
         && data.timestampMs is number && data.timestampMs > 0
         && data.read is bool
         && (!('deviceInfo' in data) || data.deviceInfo == null || (data.deviceInfo is string && data.deviceInfo.size() <= 120))
-        && (!('browserId' in data) || data.browserId == null || (data.browserId is string && data.browserId.size() <= 128));
+        && (!('browserId' in data) || data.browserId == null || (data.browserId is string && data.browserId.size() <= 128))
+        && (!('browserName' in data) || data.browserName == null || (data.browserName is string && data.browserName.size() <= 120))
+        && (!('locationLabel' in data) || data.locationLabel == null || (data.locationLabel is string && data.locationLabel.size() <= 200))
+        && (!('email' in data) || data.email == null || (data.email is string && data.email.size() <= 160))
+        && (!('severity' in data) || data.severity == null || data.severity in ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'])
+        && (!('emailNotified' in data) || data.emailNotified == null || data.emailNotified is bool)
+        && (!('emailDispatchStatus' in data) || data.emailDispatchStatus == null || data.emailDispatchStatus in ['SENT', 'PENDING_CONFIG', 'FAILED'])
+        && (!('emailTarget' in data) || data.emailTarget == null || (data.emailTarget is string && data.emailTarget.size() <= 160))
+        && (!('smsNotified' in data) || data.smsNotified == null || data.smsNotified is bool)
+        && (!('smsDispatchStatus' in data) || data.smsDispatchStatus == null || data.smsDispatchStatus in ['SENT', 'PENDING_CONFIG', 'FAILED'])
+        && (!('smsTarget' in data) || data.smsTarget == null || (data.smsTarget is string && data.smsTarget.size() <= 32))
+        && (!('telegramNotified' in data) || data.telegramNotified == null || data.telegramNotified is bool)
+        && (!('telegramDispatchStatus' in data) || data.telegramDispatchStatus == null || data.telegramDispatchStatus in ['SENT', 'PENDING_CONFIG', 'FAILED'])
+        && (!('telegramTarget' in data) || data.telegramTarget == null || (data.telegramTarget is string && data.telegramTarget.size() <= 64));
     }
 
     function isValidBlockedBrowser(data, bId) {
@@ -49,7 +71,76 @@ service cloud.firestore {
         && data.blockedBy is string && data.blockedBy.size() <= 64;
     }
 
-    // Security alerts for failed/unauthorized login attempts (Admin monitoring)
+    function isValidActiveSession(data, sId) {
+      return data is map
+        && data.keys().hasAll([
+          'sessionId', 'role', 'userId', 'userName', 'browserId', 'browserName',
+          'deviceInfo', 'locationLabel', 'active', 'loginAtIso', 'loginAtMs', 'lastSeenIso', 'lastSeenMs'
+        ])
+        && data.keys().hasOnly([
+          'sessionId', 'role', 'userId', 'userName', 'program', 'email',
+          'browserId', 'browserName', 'osName', 'deviceType', 'deviceInfo',
+          'locationLabel', 'countryCode', 'timezone', 'ipMasked',
+          'active', 'loginAtIso', 'loginAtMs', 'lastSeenIso', 'lastSeenMs'
+        ])
+        && data.sessionId is string && data.sessionId == sId && data.sessionId.size() > 0 && data.sessionId.size() <= 128
+        && data.role in ['ADMIN', 'DEAN', 'REGISTRAR', 'TEACHER', 'STUDENT']
+        && data.userId is string && data.userId.size() <= 160
+        && data.userName is string && data.userName.size() <= 160
+        && (!('program' in data) || data.program == null || data.program in ['Degree', 'Diploma'])
+        && (!('email' in data) || data.email == null || (data.email is string && data.email.size() <= 160))
+        && data.browserId is string && data.browserId.size() > 0 && data.browserId.size() <= 128
+        && data.browserName is string && data.browserName.size() <= 120
+        && (!('osName' in data) || data.osName == null || (data.osName is string && data.osName.size() <= 64))
+        && (!('deviceType' in data) || data.deviceType == null || data.deviceType in ['Mobile', 'Tablet', 'Desktop'])
+        && data.deviceInfo is string && data.deviceInfo.size() <= 160
+        && data.locationLabel is string && data.locationLabel.size() <= 200
+        && (!('countryCode' in data) || data.countryCode == null || (data.countryCode is string && data.countryCode.size() <= 16))
+        && (!('timezone' in data) || data.timezone == null || (data.timezone is string && data.timezone.size() <= 80))
+        && (!('ipMasked' in data) || data.ipMasked == null || (data.ipMasked is string && data.ipMasked.size() <= 64))
+        && data.active is bool
+        && data.loginAtIso is string && data.loginAtIso.size() <= 64
+        && data.loginAtMs is number && data.loginAtMs > 0
+        && data.lastSeenIso is string && data.lastSeenIso.size() <= 64
+        && data.lastSeenMs is number && data.lastSeenMs > 0;
+    }
+
+    function isValidTeacherProfile(data, profileId) {
+      return data is map
+        && data.keys().hasAll(['id', 'teacherName', 'graduatedSchool', 'documents', 'updatedAtIso', 'updatedAtMs'])
+        && data.keys().hasOnly([
+          'id', 'teacherName', 'email', 'phone', 'photoUrl',
+          'graduatedSchool', 'qualification', 'fieldOfStudy', 'graduationYear', 'bio',
+          'documents', 'updatedAtIso', 'updatedAtMs'
+        ])
+        && data.id is string && data.id == profileId && data.id.size() > 0 && data.id.size() <= 128
+        && data.teacherName is string && data.teacherName.size() > 0 && data.teacherName.size() <= 160
+        && (!('email' in data) || data.email == null || (data.email is string && data.email.size() <= 160))
+        && (!('phone' in data) || data.phone == null || (data.phone is string && data.phone.size() <= 32))
+        && (!('photoUrl' in data) || data.photoUrl == null || (data.photoUrl is string && data.photoUrl.size() <= 260000))
+        && data.graduatedSchool is string && data.graduatedSchool.size() <= 200
+        && (!('qualification' in data) || data.qualification == null || (data.qualification is string && data.qualification.size() <= 160))
+        && (!('fieldOfStudy' in data) || data.fieldOfStudy == null || (data.fieldOfStudy is string && data.fieldOfStudy.size() <= 160))
+        && (!('graduationYear' in data) || data.graduationYear == null || (data.graduationYear is string && data.graduationYear.size() <= 32))
+        && (!('bio' in data) || data.bio == null || (data.bio is string && data.bio.size() <= 1000))
+        && data.documents is list && data.documents.size() <= 5
+        && (
+          data.documents.size() == 0
+          || (
+            data.documents[0] is map
+            && data.documents[0].keys().hasAll(['id', 'title', 'docType', 'fileName', 'mimeType', 'sizeBytes', 'dataUrl', 'uploadedAtIso'])
+            && data.documents[0].id is string && data.documents[0].id.size() <= 128
+            && data.documents[0].title is string && data.documents[0].title.size() <= 160
+            && data.documents[0].docType in ['DEGREE', 'DIPLOMA', 'TRANSCRIPT', 'CERTIFICATE', 'CV', 'OTHER']
+            && data.documents[0].mimeType in ['application/pdf', 'image/jpeg', 'image/png', 'image/webp']
+            && data.documents[0].dataUrl is string && data.documents[0].dataUrl.size() <= 600000
+          )
+        )
+        && data.updatedAtIso is string && data.updatedAtIso.size() <= 64
+        && data.updatedAtMs is number && data.updatedAtMs > 0;
+    }
+
+    // Security alerts for failed/unauthorized/suspicious activity (Admin monitoring)
     match /security_alerts/{alertId} {
       allow list: if true;
       allow get: if isValidId(alertId);
@@ -58,7 +149,12 @@ service cloud.firestore {
         && incoming().read == false;
       allow update: if isValidId(alertId)
         && isValidSecurityAlert(incoming(), alertId)
-        && incoming().diff(existing()).affectedKeys().hasOnly(['read'])
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'read',
+          'emailNotified', 'emailDispatchStatus', 'emailTarget',
+          'smsNotified', 'smsDispatchStatus', 'smsTarget',
+          'telegramNotified', 'telegramDispatchStatus', 'telegramTarget'
+        ])
         && incoming().id == existing().id
         && incoming().timestampMs == existing().timestampMs;
       allow delete: if isValidId(alertId);
@@ -71,6 +167,24 @@ service cloud.firestore {
       allow create, update: if isValidId(browserId)
         && isValidBlockedBrowser(incoming(), browserId);
       allow delete: if isValidId(browserId);
+    }
+
+    // Active and recent user sessions monitored by Admin
+    match /active_sessions/{sessionId} {
+      allow list: if true;
+      allow get: if isValidId(sessionId);
+      allow create, update: if isValidId(sessionId)
+        && isValidActiveSession(incoming(), sessionId);
+      allow delete: if isValidId(sessionId);
+    }
+
+    // Instructor profiles with graduated school, email, and uploaded credential documents
+    match /teacher_profiles/{profileId} {
+      allow list: if true;
+      allow get: if isValidId(profileId);
+      allow create, update: if isValidId(profileId)
+        && isValidTeacherProfile(incoming(), profileId);
+      allow delete: if isValidId(profileId);
     }
 
     // System collections used by Birbir Town Bible School portal

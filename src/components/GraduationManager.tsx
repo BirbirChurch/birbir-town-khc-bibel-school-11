@@ -54,7 +54,6 @@ import {
 import { CourseGradeReportPdfModal } from './CourseGradeReportPdfModal.tsx';
 import { OFFICIAL_GRADING_SCALE, PRELOADED_TEACHERS } from '../data/initialData.ts';
 import { FastScoreInput } from './FastScoreInput.tsx';
-import { useIsMobile } from '../utils/useIsMobile.ts';
 import {
   useLanguage,
   formatProgram,
@@ -80,12 +79,6 @@ const STATIC_GRAD_DESKTOP_OPTIONS_AM = OFFICIAL_GRADING_SCALE.map((tier) => (
 const STATIC_GRAD_DESKTOP_OPTIONS_EN = OFFICIAL_GRADING_SCALE.map((tier) => (
   <option key={tier.letter} value={tier.letter}>
     {tier.letter} ({tier.min === 0 ? '<50%' : `${tier.min}–${tier.max}%`}, {tier.points.toFixed(2)} pts) — {formatGradeDesc(tier.desc, 'en')}
-  </option>
-));
-
-const STATIC_GRAD_MOBILE_OPTIONS = OFFICIAL_GRADING_SCALE.map((tier) => (
-  <option key={tier.letter} value={tier.letter}>
-    {tier.letter} ({tier.min === 0 ? '<50%' : `${tier.min}–${tier.max}%`})
   </option>
 ));
 
@@ -140,12 +133,15 @@ const GradStudentDesktopRow: React.FC<GradStudentItemProps> = React.memo(
 
     return (
       <tr className="hover:bg-slate-50">
-        <td className="p-2.5 font-mono text-slate-400">{idx + 1}</td>
-        <td className="p-2.5 font-mono font-bold text-slate-900">{student.id}</td>
-        <td className="p-2.5 font-bold text-slate-900 sticky left-0 bg-white z-10 min-w-[170px] shadow-[2px_0_5px_-2px_rgba(0,0,0,0.06)]">
+        <td className="p-2 sm:p-2.5 font-mono text-slate-400 whitespace-nowrap">{idx + 1}</td>
+        <td className="p-2 sm:p-2.5 font-mono font-bold text-slate-900 whitespace-nowrap">{student.id}</td>
+        <td
+          className="p-2 sm:p-2.5 font-bold text-slate-900 sticky left-0 bg-white z-10 max-w-[130px] sm:min-w-[170px] sm:max-w-none truncate shadow-[2px_0_5px_-2px_rgba(0,0,0,0.08)]"
+          title={student.name}
+        >
           {student.name}
         </td>
-        <td className="p-2.5 text-center text-slate-600">{formatGender(student.gender, lang) || '—'}</td>
+        <td className="p-2 sm:p-2.5 text-center text-slate-600 whitespace-nowrap">{formatGender(student.gender, lang) || '—'}</td>
 
         {criteria.map((it, itIdx) => {
           const score = getCriterionScore(g, it.id);
@@ -164,7 +160,7 @@ const GradStudentDesktopRow: React.FC<GradStudentItemProps> = React.memo(
                 itemIndex={itIdx}
                 onCommitScore={onScoreChange}
                 onNavigateCell={onCellKeyDown}
-                className="compact-cell-input w-14 px-1 py-1 text-center font-mono text-xs border border-indigo-200 rounded-lg bg-white focus:ring-2 focus:ring-indigo-600"
+                className="compact-cell-input w-15 sm:w-14 min-h-[36px] sm:min-h-0 px-1 py-1 text-center font-mono text-xs border border-indigo-200 rounded-lg bg-white focus:ring-2 focus:ring-indigo-600"
                 title={`${formatCriterionLabel(it.label, lang)} (${t('ከ', 'out of')} ${it.max}%)`}
               />
             </td>
@@ -186,7 +182,7 @@ const GradStudentDesktopRow: React.FC<GradStudentItemProps> = React.memo(
             studentUid={student.uid}
             onCommitStudentValue={onCustomTotalChange}
             onNavigateCell={onCellKeyDown}
-            className="compact-cell-input w-16 px-1 py-1 text-center font-black font-mono text-xs border border-emerald-300 rounded-lg bg-white text-emerald-950 focus:ring-2 focus:ring-emerald-600"
+            className="compact-cell-input w-16 min-h-[36px] sm:min-h-0 px-1 py-1 text-center font-black font-mono text-xs border border-emerald-300 rounded-lg bg-white text-emerald-950 focus:ring-2 focus:ring-emerald-600"
             title={t('ድምር ውጤት (የተሰላ ወይም ቀጥታ ያስገቡት)', 'Total Score (computed or direct entry)')}
           />
         </td>
@@ -198,7 +194,7 @@ const GradStudentDesktopRow: React.FC<GradStudentItemProps> = React.memo(
             onKeyDown={handleLetterKeyDown}
             value={g.customLetter || (eff.hasAny ? eff.letter : '—')}
             onChange={handleLetterChange}
-            className="compact-cell-input px-1 py-1 text-center font-black text-xs border border-amber-300 rounded-lg bg-white text-amber-900 focus:ring-2 focus:ring-amber-600 cursor-pointer"
+            className="compact-cell-input min-h-[36px] sm:min-h-0 px-1 py-1 text-center font-black text-xs border border-amber-300 rounded-lg bg-white text-amber-900 focus:ring-2 focus:ring-amber-600 cursor-pointer"
             title={t('ይፋዊ የውጤት ፊደል ደረጃዎች', 'Official Grade Letter Tiers')}
           >
             <option value="—">—</option>
@@ -206,17 +202,17 @@ const GradStudentDesktopRow: React.FC<GradStudentItemProps> = React.memo(
           </select>
         </td>
 
-        <td className="p-2.5 text-center font-bold font-mono">
+        <td className="p-2 sm:p-2.5 text-center font-bold font-mono whitespace-nowrap">
           {eff.hasAny ? eff.points.toFixed(2) : '—'}
         </td>
-        <td className="p-2.5 text-center font-mono font-bold text-indigo-900 bg-indigo-50/30">
+        <td className="p-2 sm:p-2.5 text-center font-mono font-bold text-indigo-900 bg-indigo-50/30 whitespace-nowrap">
           {semesterGPA}
         </td>
-        <td className="p-2.5 text-right">
+        <td className="p-2 sm:p-2.5 text-right whitespace-nowrap">
           <button
             type="button"
             onClick={handleTranscriptClick}
-            className="bg-indigo-50 hover:bg-indigo-100 text-indigo-900 text-[10px] px-2 py-1 rounded-lg font-bold border border-indigo-200 flex items-center gap-1 ml-auto cursor-pointer"
+            className="bg-indigo-50 hover:bg-indigo-100 text-indigo-900 text-[10px] px-2 py-1.5 sm:py-1 rounded-lg font-bold border border-indigo-200 flex items-center gap-1 ml-auto cursor-pointer"
             title={t('የዚህን ተማሪ ሙሉ ባለ 4 ሴሚስተር የምረቃ ትራንስክሪፕት ይመልከቱ', 'View full 4-semester graduation transcript')}
           >
             <Award className="w-3 h-3 text-indigo-700" />
@@ -228,115 +224,6 @@ const GradStudentDesktopRow: React.FC<GradStudentItemProps> = React.memo(
   }
 );
 GradStudentDesktopRow.displayName = 'GradStudentDesktopRow';
-
-const GradStudentMobileCard: React.FC<GradStudentItemProps> = React.memo(
-  ({
-    student,
-    idx,
-    breakdown,
-    criteria,
-    totalWeight,
-    semesterGPA,
-    onScoreChange,
-    onCustomTotalChange,
-    onCustomLetterChange,
-    onSelectTranscript
-  }) => {
-    const { lang, t } = useLanguage();
-    const g = breakdown || EMPTY_GRAD_BREAKDOWN;
-    const eff = getEffectiveGradeValues(g, criteria);
-
-    const handleLetterChange = useCallback(
-      (e: React.ChangeEvent<HTMLSelectElement>) => {
-        onCustomLetterChange(student.uid, e.target.value);
-      },
-      [onCustomLetterChange, student.uid]
-    );
-
-    const handleTranscriptClick = useCallback(() => {
-      onSelectTranscript(student);
-    }, [onSelectTranscript, student]);
-
-    return (
-      <div className="bg-white rounded-2xl border border-slate-200 p-3.5 shadow-2xs space-y-3">
-        <div className="flex items-start justify-between gap-2">
-          <div className="min-w-0">
-            <span className="text-[11px] font-mono text-slate-400">#{idx + 1} • {student.id}</span>
-            <h5 className="font-bold text-slate-900 text-sm leading-snug">{student.name}</h5>
-          </div>
-          <button
-            type="button"
-            onClick={handleTranscriptClick}
-            className="bg-indigo-50 hover:bg-indigo-100 text-indigo-900 text-[11px] px-2.5 py-1.5 min-h-[34px] rounded-xl font-bold border border-indigo-200 flex items-center gap-1 cursor-pointer shrink-0"
-          >
-            <Award className="w-3.5 h-3.5 text-indigo-700" />
-            <span>{t('ሙሉ ሰነድ', 'Transcript')}</span>
-          </button>
-        </div>
-
-        <div className="grid grid-cols-2 gap-2">
-          {criteria.map((it, itIdx) => {
-            const score = getCriterionScore(g, it.id);
-            return (
-              <div key={it.id} className="bg-indigo-50/50 rounded-xl p-2 border border-indigo-100">
-                <label className="block text-[11px] font-bold text-indigo-950 truncate mb-1" title={formatCriterionLabel(it.label, lang)}>
-                  {formatCriterionLabel(it.label, lang)} ({it.max}%)
-                </label>
-                <FastScoreInput
-                  value={score}
-                  min={0}
-                  max={it.max}
-                  step="0.5"
-                  placeholder="—"
-                  studentUid={student.uid}
-                  itemId={it.id}
-                  itemIndex={itIdx}
-                  onCommitScore={onScoreChange}
-                  className="w-full px-2.5 py-1.5 min-h-[40px] text-center font-mono text-base font-bold border border-indigo-200 rounded-lg bg-white text-slate-900 focus:ring-2 focus:ring-indigo-600 tabular-nums"
-                />
-              </div>
-            );
-          })}
-        </div>
-
-        <div className="grid grid-cols-3 gap-2 pt-2 border-t border-slate-100 items-end">
-          <div>
-            <label className="block text-[10px] font-bold text-emerald-900 mb-1">{t('ድምር', 'Total')} ({totalWeight}%)</label>
-            <FastScoreInput
-              value={typeof g.customTotal === 'number' ? g.customTotal : eff.hasAny ? eff.total : undefined}
-              emptyAsZero={false}
-              min={0}
-              max={100}
-              step="0.5"
-              placeholder={eff.hasAny ? String(eff.total) : '—'}
-              studentUid={student.uid}
-              onCommitStudentValue={onCustomTotalChange}
-              className="w-full px-2 py-1.5 min-h-[40px] text-center font-black font-mono text-base border border-emerald-300 rounded-lg bg-emerald-50/40 text-emerald-950 tabular-nums"
-            />
-          </div>
-          <div>
-            <label className="block text-[10px] font-bold text-amber-900 mb-1">{t('ደረጃ', 'Grade')}</label>
-            <select
-              value={g.customLetter || (eff.hasAny ? eff.letter : '—')}
-              onChange={handleLetterChange}
-              className="w-full px-2 py-1.5 min-h-[40px] text-center font-black text-sm border border-amber-300 rounded-lg bg-amber-50/40 text-amber-900 cursor-pointer"
-            >
-              <option value="—">—</option>
-              {STATIC_GRAD_MOBILE_OPTIONS}
-            </select>
-          </div>
-          <div className="bg-slate-50 rounded-xl p-2 border border-slate-200 text-center">
-            <span className="text-[10px] text-slate-500 block font-bold">{t('ነጥብ / GPA', 'Pts / GPA')}</span>
-            <span className="text-xs font-black font-mono text-indigo-900 tabular-nums">
-              {eff.hasAny ? eff.points.toFixed(2) : '—'} / {semesterGPA}
-            </span>
-          </div>
-        </div>
-      </div>
-    );
-  }
-);
-GradStudentMobileCard.displayName = 'GradStudentMobileCard';
 
 interface GraduationManagerProps {
   students: Student[];
@@ -392,8 +279,6 @@ export const GraduationManager: React.FC<GraduationManagerProps> = ({
     return sortStudentsByAmharicName(list);
   }, [students]);
 
-
-  const isMobileViewport = useIsMobile(768);
 
   // Historical 2018 Courses State
   const [historical2018Courses, setHistorical2018Courses] = useState<Course[]>(() => loadHistorical2018Courses());
@@ -2062,103 +1947,87 @@ export const GraduationManager: React.FC<GraduationManagerProps> = ({
                   )}
                 </div>
 
-                {isMobileViewport ? (
-                  <div className="space-y-3">
-                    {diploma2018Students.map((s, idx) => (
-                      <GradStudentMobileCard
-                        key={s.uid}
-                        student={s}
-                        idx={idx}
-                        breakdown={localGradingGrades[s.uid]}
-                        criteria={criteria}
-                        totalWeight={totalWeight}
-                        semesterGPA={semesterGpaMap[s.uid] || '0.00'}
-                        onScoreChange={handleGradingScoreChange}
-                        onCustomTotalChange={handleCustomTotalChange}
-                        onCustomLetterChange={handleCustomLetterChange}
-                        onSelectTranscript={setSelectedTranscriptStudent}
-                      />
-                    ))}
-                  </div>
-                ) : (
-                  <div className="overflow-x-auto border border-slate-200 rounded-2xl max-h-[520px] overflow-y-auto">
-                    <table className="w-full text-left text-xs text-slate-600">
-                      <thead className="bg-slate-100 sticky top-0 font-bold uppercase text-[10px] text-slate-700 z-10 border-b">
-                        <tr>
-                          <th className="p-2.5">{t('ተ.ቁ', '#')}</th>
-                          <th className="p-2.5">ID</th>
-                          <th className="p-2.5 sticky left-0 bg-slate-100 z-20 min-w-[170px] shadow-[2px_0_5px_-2px_rgba(0,0,0,0.06)]">{t('የተማሪ ሙሉ ስም', 'Full Name')}</th>
-                          <th className="p-2.5 text-center">{t('ጾታ', 'Gender')}</th>
-                          {criteria.map((it) => (
-                            <th key={it.id} className="p-2 text-center min-w-[85px] bg-indigo-50/70 border-r border-indigo-100">
-                              <div className="flex items-center justify-center gap-1">
-                                <span className="block font-bold truncate max-w-[80px]" title={formatCriterionLabel(it.label, lang)}>
-                                  {formatCriterionLabel(it.label, lang)}
-                                </span>
+                <div className="md:hidden bg-amber-50/90 border border-amber-200 rounded-xl px-3 py-1.5 text-[11px] font-bold text-amber-950">
+                  ↔ {t('ውጤቶችን በመስመር ወደ ታች እና ወደ ጎን እያንሸራተቱ ይሙሉ', 'Scroll down row by row & swipe sideways for all scores')}
+                </div>
+
+                <div className="grade-entry-scroll border border-slate-200 rounded-2xl max-h-[62vh] md:max-h-[520px]">
+                  <table className="grade-entry-table w-full text-left text-xs text-slate-600">
+                    <thead className="bg-slate-100 sticky top-0 font-bold uppercase text-[10px] text-slate-700 z-20 border-b">
+                      <tr>
+                        <th className="p-2 sm:p-2.5 bg-slate-100 whitespace-nowrap">{t('ተ.ቁ', '#')}</th>
+                        <th className="p-2 sm:p-2.5 bg-slate-100 whitespace-nowrap">ID</th>
+                        <th className="p-2 sm:p-2.5 sticky left-0 bg-slate-100 z-30 max-w-[130px] sm:min-w-[170px] sm:max-w-none truncate shadow-[2px_0_5px_-2px_rgba(0,0,0,0.08)]">{t('የተማሪ ሙሉ ስም', 'Full Name')}</th>
+                        <th className="p-2 sm:p-2.5 text-center bg-slate-100 whitespace-nowrap">{t('ጾታ', 'Gender')}</th>
+                        {criteria.map((it) => (
+                          <th key={it.id} className="p-2 text-center min-w-[85px] bg-indigo-50 border-r border-indigo-100">
+                            <div className="flex items-center justify-center gap-1">
+                              <span className="block font-bold truncate max-w-[80px]" title={formatCriterionLabel(it.label, lang)}>
+                                {formatCriterionLabel(it.label, lang)}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => handleOpenCriterionModal(it)}
+                                className="text-slate-400 hover:text-indigo-700 cursor-pointer p-0.5"
+                                title={t('መመዘኛውን ኤዲት አድርግ', 'Edit criterion')}
+                              >
+                                <Edit className="w-2.5 h-2.5" />
+                              </button>
+                              {criteria.length > 1 && (
                                 <button
                                   type="button"
-                                  onClick={() => handleOpenCriterionModal(it)}
-                                  className="text-slate-400 hover:text-indigo-700 cursor-pointer p-0.5"
-                                  title={t('መመዘኛውን ኤዲት አድርግ', 'Edit criterion')}
+                                  onClick={() => handleRemoveGradCriterion(it.id, it.label)}
+                                  className="text-slate-400 hover:text-rose-600 cursor-pointer p-0.5"
+                                  title={t('መመዘኛውን ቀንስ', 'Remove criterion')}
                                 >
-                                  <Edit className="w-2.5 h-2.5" />
+                                  <X className="w-2.5 h-2.5" />
                                 </button>
-                                {criteria.length > 1 && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleRemoveGradCriterion(it.id, it.label)}
-                                    className="text-slate-400 hover:text-rose-600 cursor-pointer p-0.5"
-                                    title={t('መመዘኛውን ቀንስ', 'Remove criterion')}
-                                  >
-                                    <X className="w-2.5 h-2.5" />
-                                  </button>
-                                )}
-                              </div>
-                              <span className="block text-[9px] font-mono font-black text-indigo-900">({it.max}%)</span>
-                            </th>
-                          ))}
-                          <th className="p-1.5 text-center bg-indigo-50/40 w-8">
-                            <button
-                              type="button"
-                              onClick={() => handleOpenCriterionModal()}
-                              className="bg-indigo-100 hover:bg-indigo-200 text-indigo-900 rounded-md p-1 transition-colors cursor-pointer"
-                              title={t('አዲስ የውጤት ማስገቢያ መመዘኛ ጨምር', 'Add new criterion')}
-                            >
-                              <Plus className="w-3 h-3" />
-                            </button>
+                              )}
+                            </div>
+                            <span className="block text-[9px] font-mono font-black text-indigo-900">({it.max}%)</span>
                           </th>
-                          <th className="p-2.5 text-center bg-emerald-100/70 text-emerald-950 border-b-2 border-emerald-500 font-black">
-                            {t('ድምር', 'Total')} ({totalWeight}%)
-                          </th>
-                          <th className="p-2.5 text-center bg-amber-100/70 text-amber-950 border-b-2 border-amber-500 font-black">
-                            {t('ደረጃ', 'Grade')}
-                          </th>
-                          <th className="p-2.5 text-center bg-slate-100 text-slate-800">{t('ነጥብ', 'Points')}</th>
-                          <th className="p-2.5 text-center bg-indigo-50/70 text-indigo-950">{t('የሴሚስተር GPA', 'Sem GPA')}</th>
-                          <th className="p-2.5 text-right">{t('ትራንስክሪፕት', 'Transcript')}</th>
-                        </tr>
-                      </thead>
-                      <tbody ref={gradTbodyRef} className="divide-y divide-slate-100">
-                        {diploma2018Students.map((s, idx) => (
-                          <GradStudentDesktopRow
-                            key={s.uid}
-                            student={s}
-                            idx={idx}
-                            breakdown={localGradingGrades[s.uid]}
-                            criteria={criteria}
-                            totalWeight={totalWeight}
-                            semesterGPA={semesterGpaMap[s.uid] || '0.00'}
-                            onScoreChange={handleGradingScoreChange}
-                            onCustomTotalChange={handleCustomTotalChange}
-                            onCustomLetterChange={handleCustomLetterChange}
-                            onSelectTranscript={setSelectedTranscriptStudent}
-                            onCellKeyDown={handleGradCellKeyDown}
-                          />
                         ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
+                        <th className="p-1.5 text-center bg-indigo-50 w-8">
+                          <button
+                            type="button"
+                            onClick={() => handleOpenCriterionModal()}
+                            className="bg-indigo-100 hover:bg-indigo-200 text-indigo-900 rounded-md p-1 transition-colors cursor-pointer"
+                            title={t('አዲስ የውጤት ማስገቢያ መመዘኛ ጨምር', 'Add new criterion')}
+                          >
+                            <Plus className="w-3 h-3" />
+                          </button>
+                        </th>
+                        <th className="p-2 sm:p-2.5 text-center bg-emerald-100 text-emerald-950 border-b-2 border-emerald-500 font-black whitespace-nowrap">
+                          {t('ድምር', 'Total')} ({totalWeight}%)
+                        </th>
+                        <th className="p-2 sm:p-2.5 text-center bg-amber-100 text-amber-950 border-b-2 border-amber-500 font-black whitespace-nowrap">
+                          {t('ደረጃ', 'Grade')}
+                        </th>
+                        <th className="p-2 sm:p-2.5 text-center bg-slate-100 text-slate-800 whitespace-nowrap">{t('ነጥብ', 'Points')}</th>
+                        <th className="p-2 sm:p-2.5 text-center bg-indigo-50 text-indigo-950 whitespace-nowrap">{t('የሴሚስተር GPA', 'Sem GPA')}</th>
+                        <th className="p-2 sm:p-2.5 text-right bg-slate-100 whitespace-nowrap">{t('ትራንስክሪፕት', 'Transcript')}</th>
+                      </tr>
+                    </thead>
+                    <tbody ref={gradTbodyRef} className="divide-y divide-slate-100">
+                      {diploma2018Students.map((s, idx) => (
+                        <GradStudentDesktopRow
+                          key={s.uid}
+                          student={s}
+                          idx={idx}
+                          breakdown={localGradingGrades[s.uid]}
+                          criteria={criteria}
+                          totalWeight={totalWeight}
+                          semesterGPA={semesterGpaMap[s.uid] || '0.00'}
+                          onScoreChange={handleGradingScoreChange}
+                          onCustomTotalChange={handleCustomTotalChange}
+                          onCustomLetterChange={handleCustomLetterChange}
+                          onSelectTranscript={setSelectedTranscriptStudent}
+                          onCellKeyDown={handleGradCellKeyDown}
+                        />
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
 
                 {/* Bottom Save & Status Bar */}
                 <div className="bg-slate-900 text-white p-4 rounded-2xl flex flex-col sm:flex-row justify-between items-center gap-3 shadow-md mt-2">

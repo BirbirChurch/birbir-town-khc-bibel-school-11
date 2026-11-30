@@ -28,8 +28,7 @@ import {
 import { Course, GradeBreakdown, OfficialSignaturesConfig, ProgramType, Student } from '../types.ts';
 import { calculateGradeDetails, calculateStudentGPA, getCourseAssessmentItems, getCriterionScore, getEffectiveGradeValues, getGradeKey, rankStudentsByPerformance, RankedStudentEntry, resolveGradeBreakdown } from '../utils/gradeCalculations.ts';
 import { getCriterionColor } from './TeacherPortal.tsx';
-import { useIsMobile } from '../utils/useIsMobile.ts';
-import { StandardGradeDesktopRow, StandardGradeMobileCard } from './GradeEntryRows.tsx';
+import { StandardGradeDesktopRow } from './GradeEntryRows.tsx';
 import { ExcelUploadModal } from './ExcelUploadModal.tsx';
 import { CourseGradeReportPdfModal } from './CourseGradeReportPdfModal.tsx';
 import { exportCourseGradesToExcel, exportMasterSemesterGradeSheetToExcel, ExcelApplyMeta } from '../utils/excelUtils.ts';
@@ -130,8 +129,6 @@ export const RegistrarPortal: React.FC<RegistrarPortalProps> = ({
   const [isPdfModalOpen, setIsPdfModalOpen] = useState(false);
   const [isMasterPdfOpen, setIsMasterPdfOpen] = useState(false);
   const [localGrades, setLocalGrades] = useState<Record<string, GradeBreakdown>>({});
-
-  const isMobileViewport = useIsMobile(768);
   const selectedCourse = React.useMemo(
     () => courses.find((c) => c.id === selectedCourseId) || courses[0],
     [courses, selectedCourseId]
@@ -1384,60 +1381,53 @@ export const RegistrarPortal: React.FC<RegistrarPortalProps> = ({
             const criteria = getCourseAssessmentItems(selectedCourse);
             const totalWeight = criteria.reduce((sum, it) => sum + (Number(it.max) || 0), 0);
 
-            return isMobileViewport ? (
-              <div className="space-y-3">
-                {enrolledStudents.map((s) => (
-                  <StandardGradeMobileCard
-                    key={s.uid}
-                    student={s}
-                    breakdown={localGrades[s.uid]}
-                    criteria={criteria}
-                    onScoreChange={handleScoreChange}
-                  />
-                ))}
-              </div>
-            ) : (
-              <div className="overflow-x-auto max-h-96 overflow-y-auto border border-slate-200 rounded-2xl">
-                <table className="w-full text-left text-xs text-slate-600">
-                  <thead className="bg-slate-100/95 sticky top-0 font-bold uppercase text-[10px] z-20">
-                    <tr>
-                      <th className="p-2.5 bg-slate-100">ID</th>
-                      <th className="p-2.5 bg-slate-100 sticky left-0 z-20 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.08)]">{t('የተማሪ ስም', 'Student Name')}</th>
-                      {criteria.map((it, idx) => {
-                        const color = getCriterionColor(idx);
-                        return (
-                          <th
-                            key={it.id}
-                            className={`p-2.5 text-center min-w-[75px] ${color.headerBg} border-b-2 ${color.headerBorder}`}
-                          >
-                            <span className="block font-bold truncate max-w-[80px]">{formatCriterionLabel(it.label, lang)}</span>
-                            <span className="block text-[9px] font-mono font-black">({it.max}%)</span>
-                          </th>
-                        );
-                      })}
-                      <th className="p-2.5 text-center bg-emerald-100/70 text-emerald-950 border-b-2 border-emerald-500 font-black">
-                        {t('ድምር', 'Total')} ({totalWeight}%)
-                      </th>
-                      <th className="p-2.5 text-center bg-amber-100/70 text-amber-950 border-b-2 border-amber-500 font-black">
-                        {t('ፊደል', 'Grade')}
-                      </th>
-                      <th className="p-2.5 text-center bg-slate-100 text-slate-800">{t('ነጥብ', 'Points')}</th>
-                    </tr>
-                  </thead>
-                  <tbody ref={regTbodyRef} className="divide-y divide-slate-100">
-                    {enrolledStudents.map((s, idx) => (
-                      <StandardGradeDesktopRow
-                        key={s.uid}
-                        student={s}
-                        rowIndex={idx}
-                        breakdown={localGrades[s.uid]}
-                        criteria={criteria}
-                        onScoreChange={handleScoreChange}
-                        onCellKeyDown={handleRegCellKeyDown}
-                      />
-                    ))}
-                  </tbody>
-                </table>
+            return (
+              <div className="space-y-2">
+                <div className="md:hidden bg-amber-50/90 border border-amber-200 rounded-xl px-3 py-1.5 text-[11px] font-bold text-amber-950">
+                  ↔ {t('ውጤቶችን በመስመር ወደ ታች እና ወደ ጎን እያንሸራተቱ ይሙሉ', 'Scroll down row by row & swipe sideways for all scores')}
+                </div>
+                <div className="grade-entry-scroll max-h-[62vh] md:max-h-96 border border-slate-200 rounded-2xl">
+                  <table className="grade-entry-table w-full text-left text-xs text-slate-600">
+                    <thead className="bg-slate-100 sticky top-0 font-bold uppercase text-[10px] z-20">
+                      <tr>
+                        <th className="p-2 sm:p-2.5 bg-slate-100 whitespace-nowrap">ID</th>
+                        <th className="p-2 sm:p-2.5 bg-slate-100 sticky left-0 z-30 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.08)] max-w-[130px] sm:max-w-[220px] md:max-w-none truncate">{t('የተማሪ ስም', 'Student Name')}</th>
+                        {criteria.map((it, idx) => {
+                          const color = getCriterionColor(idx);
+                          return (
+                            <th
+                              key={it.id}
+                              className={`p-2 sm:p-2.5 text-center min-w-[75px] ${color.headerBg} border-b-2 ${color.headerBorder}`}
+                            >
+                              <span className="block font-bold truncate max-w-[80px]">{formatCriterionLabel(it.label, lang)}</span>
+                              <span className="block text-[9px] font-mono font-black">({it.max}%)</span>
+                            </th>
+                          );
+                        })}
+                        <th className="p-2 sm:p-2.5 text-center bg-emerald-100/70 text-emerald-950 border-b-2 border-emerald-500 font-black whitespace-nowrap">
+                          {t('ድምር', 'Total')} ({totalWeight}%)
+                        </th>
+                        <th className="p-2 sm:p-2.5 text-center bg-amber-100/70 text-amber-950 border-b-2 border-amber-500 font-black whitespace-nowrap">
+                          {t('ፊደል', 'Grade')}
+                        </th>
+                        <th className="p-2 sm:p-2.5 text-center bg-slate-100 text-slate-800 whitespace-nowrap">{t('ነጥብ', 'Points')}</th>
+                      </tr>
+                    </thead>
+                    <tbody ref={regTbodyRef} className="divide-y divide-slate-100">
+                      {enrolledStudents.map((s, idx) => (
+                        <StandardGradeDesktopRow
+                          key={s.uid}
+                          student={s}
+                          rowIndex={idx}
+                          breakdown={localGrades[s.uid]}
+                          criteria={criteria}
+                          onScoreChange={handleScoreChange}
+                          onCellKeyDown={handleRegCellKeyDown}
+                        />
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             );
           })()}

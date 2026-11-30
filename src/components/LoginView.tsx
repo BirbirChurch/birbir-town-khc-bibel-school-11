@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { LogIn, Shield, Award, User, GraduationCap, Eye, EyeOff, Globe } from 'lucide-react';
+import { auth } from '../firebase.ts';
 import { CurrentUser, FailedLoginReason, ProgramType, Student, UserRole } from '../types.ts';
 import { FirebaseConnectionReport } from '../services/firebaseSync.ts';
 import { CHURCH_LOGO } from '../assets/logo.ts';
@@ -25,6 +26,7 @@ interface LoginViewProps {
     attemptedTarget: string;
     reason: FailedLoginReason;
     maskedKey: string;
+    email?: string;
   }) => void;
   showNotify: (msg: string, type?: 'success' | 'error' | 'warning' | 'info') => void;
   firebaseReport: FirebaseConnectionReport | null;
@@ -52,13 +54,15 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    const cleanEmail = auth.currentUser?.email?.trim().slice(0, 160) || '';
 
     if (systemLocked && role !== 'ADMIN') {
       onFailedLogin?.({
         role,
         attemptedTarget: role === 'STUDENT' ? (studentId.trim() || 'STUDENT_PORTAL') : role,
         reason: 'SYSTEM_LOCKED',
-        maskedKey: maskAttemptedSecret(password)
+        maskedKey: maskAttemptedSecret(password),
+        email: cleanEmail || undefined
       });
       showNotify(
         t('ሲስተሙ በጥገና ሁነታ ላይ ስለሆነ ከአድሚን ውጪ መግባት አይቻልም!', 'System is under maintenance lock. Only Admin can log in!'),
@@ -83,7 +87,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
           role: 'STUDENT',
           attemptedTarget: cleanId,
           reason: 'INVALID_STUDENT_ID',
-          maskedKey: maskAttemptedSecret(password)
+          maskedKey: maskAttemptedSecret(password),
+          email: cleanEmail || undefined
         });
         showNotify(
           t(`የተሳሳተ የተማሪ መለያ ኮድ (${cleanId})! እባክዎ እንደገና ይሞክሩ።`, `Invalid Student ID (${cleanId})! Please try again.`),
@@ -102,7 +107,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
           role: 'STUDENT',
           attemptedTarget: `${found.id} — ${found.name}`,
           reason: 'WRONG_PASSKEY',
-          maskedKey: maskAttemptedSecret(password)
+          maskedKey: maskAttemptedSecret(password),
+          email: cleanEmail || undefined
         });
         showNotify(
           t(
@@ -119,7 +125,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
         id: found.id,
         uid: found.uid,
         name: found.name,
-        program: found.program
+        program: found.program,
+        email: cleanEmail || undefined
       });
       showNotify(t(`እንኳን ደህና መጣህ/ሽ ${found.name}!`, `Welcome, ${found.name}!`), 'success');
       return;
@@ -153,7 +160,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
           role: 'TEACHER',
           attemptedTarget: 'TEACHER_PORTAL',
           reason: 'WRONG_PASSKEY',
-          maskedKey: maskAttemptedSecret(cleanKey)
+          maskedKey: maskAttemptedSecret(cleanKey),
+          email: cleanEmail || undefined
         });
         showNotify(
           t(
@@ -171,7 +179,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
           role: 'TEACHER',
           attemptedTarget: matchedTeacher,
           reason: 'LOCKED_ACCOUNT',
-          maskedKey: maskAttemptedSecret(cleanKey)
+          maskedKey: maskAttemptedSecret(cleanKey),
+          email: cleanEmail || undefined
         });
         showNotify(
           t(
@@ -186,7 +195,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
       onLogin({
         role: 'TEACHER',
         id: matchedTeacher,
-        name: matchedTeacher
+        name: matchedTeacher,
+        email: cleanEmail || undefined
       });
       showNotify(t(`በስኬት ገብተዋል! እንኳን ደህና መጡ ${matchedTeacher}!`, `Signed in successfully! Welcome, ${matchedTeacher}!`), 'success');
       return;
@@ -201,7 +211,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
         role,
         attemptedTarget: roleKey,
         reason: 'WRONG_PASSWORD',
-        maskedKey: maskAttemptedSecret(password)
+        maskedKey: maskAttemptedSecret(password),
+        email: cleanEmail || undefined
       });
       showNotify(t('የተሳሳተ የይለፍ ቃል!', 'Incorrect password!'), 'error');
       return;
@@ -211,7 +222,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
     onLogin({
       role,
       id: roleKey,
-      name: roleDisplay
+      name: roleDisplay,
+      email: cleanEmail || undefined
     });
     showNotify(t(`እንኳን ደህና መጡ ${roleDisplay}!`, `Welcome, ${roleDisplay}!`), 'success');
   };

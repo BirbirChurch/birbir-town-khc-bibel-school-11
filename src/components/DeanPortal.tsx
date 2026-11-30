@@ -24,15 +24,18 @@ import {
   CheckCheck,
   Copy,
   Cloud,
-  FileCode
+  FileCode,
+  Building2,
+  Mail,
+  Send
 } from 'lucide-react';
-import { Course, GradeBreakdown, OfficialSignaturesConfig, ProgramType, SemesterReleaseConfig, Student } from '../types.ts';
+import { Course, GradeBreakdown, OfficialSignaturesConfig, ProgramType, SemesterReleaseConfig, Student, TeacherProfile } from '../types.ts';
 import { FirebaseConnectionReport } from '../services/firebaseSync.ts';
 import { sortStudentsByAmharicName } from '../utils/amharicSort.ts';
 import { calculateGradeDetails, calculateStudentGPA, getCourseAssessmentConfig, getCourseAssessmentItems, getCriterionScore, getEffectiveGradeValues, getGradeKey, rankStudentsByPerformance, RankedStudentEntry, resolveGradeBreakdown } from '../utils/gradeCalculations.ts';
 import { getCriterionColor } from './TeacherPortal.tsx';
 import { useIsMobile } from '../utils/useIsMobile.ts';
-import { StandardGradeDesktopRow, StandardGradeMobileCard } from './GradeEntryRows.tsx';
+import { StandardGradeDesktopRow } from './GradeEntryRows.tsx';
 import { OfficialSignaturesManager } from './OfficialSignaturesManager.tsx';
 import { ExcelUploadModal } from './ExcelUploadModal.tsx';
 import { CourseGradeReportPdfModal } from './CourseGradeReportPdfModal.tsx';
@@ -42,6 +45,9 @@ import { MasterGradeReportPdfModal } from './MasterGradeReportPdfModal.tsx';
 import { TeacherAllocationManager } from './TeacherAllocationManager.tsx';
 import { SemesterReleaseControl } from './SemesterReleaseControl.tsx';
 import { BatchScoreFillModal } from './BatchScoreFillModal.tsx';
+import { TeacherProfilesManager } from './TeacherProfilesManager.tsx';
+import { SendEmailModal } from './SendEmailModal.tsx';
+import { SchoolEmailRecipient } from '../utils/clientContext.ts';
 import { syncGradesToFirestore } from '../services/firebaseSync.ts';
 import {
   useLanguage,
@@ -99,6 +105,9 @@ interface DeanPortalProps {
   firebaseReport?: FirebaseConnectionReport | null;
   isTestingFirebase?: boolean;
   onOpenFirebaseModal?: () => void;
+  teacherProfiles?: TeacherProfile[];
+  onSaveTeacherProfile?: (profile: TeacherProfile) => Promise<void> | void;
+  deanDisplayName?: string;
 }
 
 export const DeanPortal: React.FC<DeanPortalProps> = ({
@@ -143,10 +152,14 @@ export const DeanPortal: React.FC<DeanPortalProps> = ({
   onBatchDeleteCourses,
   firebaseReport,
   isTestingFirebase,
-  onOpenFirebaseModal
+  onOpenFirebaseModal,
+  teacherProfiles = [],
+  onSaveTeacherProfile,
+  deanDisplayName = 'Academic Dean'
 }) => {
   const { lang, t } = useLanguage();
-  const [activeTab, setActiveTab] = useState<'courses' | 'supervision' | 'transcripts' | 'teachers' | 'graduation' | 'official_signatures'>('courses');
+  const [activeTab, setActiveTab] = useState<'courses' | 'supervision' | 'transcripts' | 'teachers' | 'teacher_profiles' | 'graduation' | 'official_signatures'>('courses');
+  const [emailModalRecipients, setEmailModalRecipients] = useState<SchoolEmailRecipient[] | null>(null);
   const [courseProgramFilter, setCourseProgramFilter] = useState<'ALL' | ProgramType>('ALL');
   const [newYearInput, setNewYearInput] = useState('');
   const [showAddYearModal, setShowAddYearModal] = useState(false);
@@ -896,6 +909,18 @@ export const DeanPortal: React.FC<DeanPortalProps> = ({
         </button>
 
         <button
+          onClick={() => setActiveTab('teacher_profiles')}
+          className={`py-2.5 px-3.5 sm:px-4 text-xs font-bold rounded-t-xl transition-all border-b-2 flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0 min-h-[44px] ${
+            activeTab === 'teacher_profiles'
+              ? 'border-emerald-700 text-emerald-900 bg-white shadow-xs'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
+          }`}
+        >
+          <Building2 className="w-4 h-4 text-emerald-700 shrink-0" />
+          <span>{t('የመምህራን ፕሮፋይል', 'Teacher Profiles')}</span>
+        </button>
+
+        <button
           onClick={() => setActiveTab('graduation')}
           className={`py-2.5 px-3.5 sm:px-4 text-xs font-bold rounded-t-xl transition-all border-b-2 flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0 min-h-[44px] ${
             activeTab === 'graduation'
@@ -1083,88 +1108,81 @@ export const DeanPortal: React.FC<DeanPortalProps> = ({
             const criteria = getCourseAssessmentItems(selectedSupervisedCourse);
             const totalWeight = criteria.reduce((sum, it) => sum + (Number(it.max) || 0), 0);
 
-            return isMobileViewport ? (
-              <div className="space-y-3">
-                {supervisedStudents.map((s) => (
-                  <StandardGradeMobileCard
-                    key={s.uid}
-                    student={s}
-                    breakdown={editingGradeMatrix[s.uid]}
-                    criteria={criteria}
-                    onScoreChange={handleDeanCriterionChange}
-                  />
-                ))}
-              </div>
-            ) : (
-              <div className="overflow-x-auto max-h-96 overflow-y-auto border border-slate-200 rounded-2xl">
-                <table className="w-full text-left text-xs text-slate-600">
-                  <thead className="bg-slate-100/95 sticky top-0 font-bold uppercase text-[10px] z-20">
-                    <tr>
-                      <th className="p-2.5 bg-slate-100">ID</th>
-                      <th className="p-2.5 bg-slate-100 sticky left-0 z-20 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.08)]">{t('የተማሪ ስም', 'Student Name')}</th>
-                      {criteria.map((it, idx) => {
-                        const color = getCriterionColor(idx);
-                        const label = formatCriterionLabel(it.label, lang);
-                        return (
-                          <th
-                            key={it.id}
-                            className={`p-2.5 text-center min-w-[75px] ${color.headerBg} border-b-2 ${color.headerBorder}`}
-                          >
-                            <div className="flex items-center justify-center gap-1">
-                              <span className="font-bold truncate max-w-[70px]">{label}</span>
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setBatchInitialCriterionId(it.id);
-                                  setIsBatchFillOpen(true);
-                                }}
-                                className="p-0.5 rounded text-amber-700 hover:text-amber-950 hover:bg-amber-100 transition-colors cursor-pointer"
-                                title={t(`ለሙሉ ተማሪዎች '${it.label}' ተመሳሳይ ውጤት ሙላ`, `Batch fill '${label}' for all students`)}
-                              >
-                                <Copy className="w-2.5 h-2.5" />
-                              </button>
-                            </div>
-                            <span className="block text-[9px] font-mono font-black">({it.max}%)</span>
-                          </th>
-                        );
-                      })}
-                      <th className="p-2.5 text-center bg-emerald-100/70 text-emerald-950 border-b-2 border-emerald-500 font-black">
-                        <div className="flex items-center justify-center gap-1">
-                          <span>{t('ድምር', 'Total')} ({totalWeight}%)</span>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setBatchInitialCriterionId('TOTAL');
-                              setIsBatchFillOpen(true);
-                            }}
-                            className="p-0.5 rounded text-emerald-800 hover:bg-emerald-200 transition-colors cursor-pointer"
-                            title={t('ለሙሉ ተማሪዎች ተመሳሳይ ድምር ውጤት (Total) ሙላ', 'Batch fill Total score for all students')}
-                          >
-                            <Copy className="w-2.5 h-2.5" />
-                          </button>
-                        </div>
-                      </th>
-                      <th className="p-2.5 text-center bg-amber-100/70 text-amber-950 border-b-2 border-amber-500 font-black">
-                        {t('ፊደል', 'Grade')}
-                      </th>
-                      <th className="p-2.5 text-center bg-slate-100 text-slate-800">{t('ነጥብ', 'Points')}</th>
-                    </tr>
-                  </thead>
-                  <tbody ref={deanTbodyRef} className="divide-y divide-slate-100">
-                    {supervisedStudents.map((s, idx) => (
-                      <StandardGradeDesktopRow
-                        key={s.uid}
-                        student={s}
-                        rowIndex={idx}
-                        breakdown={editingGradeMatrix[s.uid]}
-                        criteria={criteria}
-                        onScoreChange={handleDeanCriterionChange}
-                        onCellKeyDown={handleDeanCellKeyDown}
-                      />
-                    ))}
-                  </tbody>
-                </table>
+            return (
+              <div className="space-y-2">
+                <div className="md:hidden bg-amber-50/90 border border-amber-200 rounded-xl px-3 py-1.5 text-[11px] font-bold text-amber-950">
+                  ↔ {t('ውጤቶችን በመስመር ወደ ታች እና ወደ ጎን እያንሸራተቱ ይሙሉ', 'Scroll down row by row & swipe sideways for all scores')}
+                </div>
+                <div className="grade-entry-scroll max-h-[62vh] md:max-h-96 border border-slate-200 rounded-2xl">
+                  <table className="grade-entry-table w-full text-left text-xs text-slate-600">
+                    <thead className="bg-slate-100 sticky top-0 font-bold uppercase text-[10px] z-20">
+                      <tr>
+                        <th className="p-2 sm:p-2.5 bg-slate-100 whitespace-nowrap">ID</th>
+                        <th className="p-2 sm:p-2.5 bg-slate-100 sticky left-0 z-30 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.08)] max-w-[130px] sm:max-w-[220px] md:max-w-none truncate">{t('የተማሪ ስም', 'Student Name')}</th>
+                        {criteria.map((it, idx) => {
+                          const color = getCriterionColor(idx);
+                          const label = formatCriterionLabel(it.label, lang);
+                          return (
+                            <th
+                              key={it.id}
+                              className={`p-2 sm:p-2.5 text-center min-w-[75px] ${color.headerBg} border-b-2 ${color.headerBorder}`}
+                            >
+                              <div className="flex items-center justify-center gap-1">
+                                <span className="font-bold truncate max-w-[70px]">{label}</span>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setBatchInitialCriterionId(it.id);
+                                    setIsBatchFillOpen(true);
+                                  }}
+                                  className="p-0.5 rounded text-amber-700 hover:text-amber-950 hover:bg-amber-100 transition-colors cursor-pointer"
+                                  title={t(`ለሙሉ ተማሪዎች '${it.label}' ተመሳሳይ ውጤት ሙላ`, `Batch fill '${label}' for all students`)}
+                                >
+                                  <Copy className="w-2.5 h-2.5" />
+                                </button>
+                              </div>
+                              <span className="block text-[9px] font-mono font-black">({it.max}%)</span>
+                            </th>
+                          );
+                        })}
+                        <th className="p-2 sm:p-2.5 text-center bg-emerald-100/70 text-emerald-950 border-b-2 border-emerald-500 font-black whitespace-nowrap">
+                          <div className="flex items-center justify-center gap-1">
+                            <span>{t('ድምር', 'Total')} ({totalWeight}%)</span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setBatchInitialCriterionId('TOTAL');
+                                setIsBatchFillOpen(true);
+                              }}
+                              className="p-0.5 rounded text-emerald-800 hover:bg-emerald-200 transition-colors cursor-pointer"
+                              title={t('ለሙሉ ተማሪዎች ተመሳሳይ ድምር ውጤት (Total) ሙላ', 'Batch fill Total score for all students')}
+                            >
+                              <Copy className="w-2.5 h-2.5" />
+                            </button>
+                          </div>
+                        </th>
+                        <th className="p-2 sm:p-2.5 text-center bg-amber-100/70 text-amber-950 border-b-2 border-amber-500 font-black whitespace-nowrap">
+                          {t('ፊደል', 'Grade')}
+                        </th>
+                        <th className="p-2 sm:p-2.5 text-center bg-slate-100 text-slate-800 whitespace-nowrap">{t('ነጥብ', 'Points')}</th>
+                      </tr>
+                    </thead>
+                    <tbody ref={deanTbodyRef} className="divide-y divide-slate-100">
+                      {supervisedStudents.map((s, idx) => (
+                        <StandardGradeDesktopRow
+                          key={s.uid}
+                          student={s}
+                          rowIndex={idx}
+                          breakdown={editingGradeMatrix[s.uid]}
+                          criteria={criteria}
+                          onScoreChange={handleDeanCriterionChange}
+                          onCellKeyDown={handleDeanCellKeyDown}
+                        />
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             );
           })()}
@@ -1211,6 +1229,9 @@ export const DeanPortal: React.FC<DeanPortalProps> = ({
                         <p className="text-[11px] font-mono text-slate-500">
                           ID: {s.id} • {formatProgram(s.program, lang)} • {formatYearLevel(s.currentStudyYear || 1, lang)}
                         </p>
+                        <p className="text-[10px] font-mono mt-0.5 truncate text-sky-700">
+                          {s.email ? `✉️ ${s.email}` : t('✉️ ኢሜይል አልተያያዘም', '✉️ No email attached')}
+                        </p>
                       </div>
                       <div className="flex items-center gap-1.5 shrink-0">
                         {rankEntry && rankEntry.rank > 0 && (
@@ -1223,7 +1244,7 @@ export const DeanPortal: React.FC<DeanPortalProps> = ({
                         </span>
                       </div>
                     </div>
-                    <div className="flex items-center gap-2 pt-1">
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
                       {onOpenEditStudent && (
                         <button
                           onClick={() => onOpenEditStudent(s)}
@@ -1233,6 +1254,21 @@ export const DeanPortal: React.FC<DeanPortalProps> = ({
                           <span>{t('ስም አርም', 'Edit Info')}</span>
                         </button>
                       )}
+                      <button
+                        onClick={() => {
+                          if (s.email && s.email.trim()) {
+                            setEmailModalRecipients([{ name: s.name, email: s.email.trim(), role: 'STUDENT' }]);
+                          } else {
+                            onOpenEditStudent?.(s);
+                          }
+                        }}
+                        className={`flex-1 text-white text-xs py-2 rounded-xl font-bold inline-flex items-center justify-center gap-1 cursor-pointer min-h-[40px] ${
+                          s.email ? 'bg-sky-600 hover:bg-sky-700' : 'bg-slate-600 hover:bg-slate-700'
+                        }`}
+                      >
+                        <Mail className="w-3.5 h-3.5" />
+                        <span>{s.email ? t('መረጃ ላክ', 'Email') : t('ኢሜይል አያይዝ', 'Add Email')}</span>
+                      </button>
                       <button
                         onClick={() => onSelectPrintTranscript(s)}
                         className="flex-1 bg-emerald-800 hover:bg-emerald-900 text-white text-xs py-2 rounded-xl font-bold shadow-xs inline-flex items-center justify-center gap-1 cursor-pointer min-h-[40px]"
@@ -1270,7 +1306,20 @@ export const DeanPortal: React.FC<DeanPortalProps> = ({
                       <tr key={s.uid} className="hover:bg-slate-50">
                         <td className="p-2.5 font-mono text-slate-400">{idx + 1}</td>
                         <td className="p-2.5 font-mono font-bold text-slate-800">{s.id}</td>
-                        <td className="p-2.5 font-bold text-slate-900">{s.name}</td>
+                        <td className="p-2.5">
+                          <span className="font-bold text-slate-900 block">{s.name}</span>
+                          {s.email ? (
+                            <span className="text-[10px] font-mono text-sky-700 block">✉️ {s.email}</span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => onOpenEditStudent?.(s)}
+                              className="text-[10px] text-amber-700 hover:underline cursor-pointer"
+                            >
+                              + {t('ኢሜይል አያይዝ', 'Attach Email')}
+                            </button>
+                          )}
+                        </td>
                         <td className="p-2.5">
                           <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
                             s.program === 'Degree' ? 'bg-indigo-100 text-indigo-800' : 'bg-emerald-100 text-emerald-800'
@@ -1319,6 +1368,22 @@ export const DeanPortal: React.FC<DeanPortalProps> = ({
                             </button>
                           )}
                           <button
+                            onClick={() => {
+                              if (s.email && s.email.trim()) {
+                                setEmailModalRecipients([{ name: s.name, email: s.email.trim(), role: 'STUDENT' }]);
+                              } else {
+                                onOpenEditStudent?.(s);
+                              }
+                            }}
+                            className={`text-white text-[11px] px-2.5 py-1.5 rounded-lg font-bold inline-flex items-center gap-1 cursor-pointer ${
+                              s.email ? 'bg-sky-600 hover:bg-sky-700' : 'bg-slate-600 hover:bg-slate-700'
+                            }`}
+                            title={s.email ? t(`ወደ ${s.email} መረጃ ላክ`, `Send email to ${s.email}`) : t('ኢሜይል አያይዝ', 'Attach Email')}
+                          >
+                            <Send className="w-3 h-3" />
+                            <span>{s.email ? t('መረጃ ላክ', 'Email') : t('+ኢሜይል', '+Email')}</span>
+                          </button>
+                          <button
                             onClick={() => onSelectPrintTranscript(s)}
                             className="bg-emerald-800 hover:bg-emerald-900 text-white text-[11px] px-3 py-1.5 rounded-lg font-bold shadow-xs inline-flex items-center gap-1 cursor-pointer"
                           >
@@ -1362,22 +1427,68 @@ export const DeanPortal: React.FC<DeanPortalProps> = ({
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
             {teachers.filter(trItem => !trItem.includes('—')).map((trName, idx) => {
               const assignedCount = courses.filter(c => c.teacher === trName).length;
+              const profile = teacherProfiles.find((p) => p.teacherName === trName);
               return (
-                <div key={trName} className="p-3.5 sm:p-4 rounded-2xl bg-slate-50 border border-slate-200 flex justify-between items-center gap-2">
-                  <div className="min-w-0">
-                    <p className="font-bold text-xs text-slate-900 truncate">{trName}</p>
-                    <p className="text-[10px] text-slate-500 mt-0.5">
-                      {t('የተመደቡ ኮርሶች:', 'Assigned Courses:')} <strong>{assignedCount}</strong>
-                    </p>
+                <div key={trName} className="p-3.5 sm:p-4 rounded-2xl bg-slate-50 border border-slate-200 flex flex-col justify-between gap-2.5">
+                  <div className="flex justify-between items-start gap-2">
+                    <div className="min-w-0">
+                      <p className="font-bold text-xs text-slate-900 truncate">{trName}</p>
+                      <p className="text-[10px] text-slate-500 mt-0.5">
+                        {t('የተመደቡ ኮርሶች:', 'Assigned Courses:')} <strong>{assignedCount}</strong>
+                      </p>
+                      {profile?.graduatedSchool && (
+                        <p className="text-[10px] text-emerald-800 font-semibold mt-1 truncate">
+                          🏛️ {profile.graduatedSchool}
+                        </p>
+                      )}
+                      {profile?.email && (
+                        <p className="text-[10px] font-mono text-sky-700 mt-0.5 truncate">
+                          ✉️ {profile.email}
+                        </p>
+                      )}
+                    </div>
+                    <span className="w-7 h-7 rounded-full bg-emerald-100 text-emerald-800 flex items-center justify-center font-bold text-xs shrink-0">
+                      {idx + 1}
+                    </span>
                   </div>
-                  <span className="w-7 h-7 rounded-full bg-emerald-100 text-emerald-800 flex items-center justify-center font-bold text-xs shrink-0">
-                    {idx + 1}
-                  </span>
+                  <div className="flex items-center gap-1.5 pt-1 border-t border-slate-200/70">
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('teacher_profiles')}
+                      className="flex-1 text-[10px] font-bold py-1.5 px-2 rounded-lg bg-white border border-slate-300 hover:bg-emerald-50 text-emerald-900 cursor-pointer"
+                    >
+                      {t('ፕሮፋይልና ዶክመንት', 'Profile & Docs')}
+                    </button>
+                    {profile?.email && (
+                      <button
+                        type="button"
+                        onClick={() => setEmailModalRecipients([{ name: trName, email: profile.email!, role: 'TEACHER' }])}
+                        className="text-[10px] font-bold py-1.5 px-2.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white cursor-pointer inline-flex items-center gap-1"
+                      >
+                        <Mail className="w-3 h-3" />
+                        <span>{t('ላክ', 'Email')}</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
               );
             })}
           </div>
         </div>
+      )}
+
+      {/* TAB: Teacher Profiles, Graduated School & Credential Documents */}
+      {activeTab === 'teacher_profiles' && (
+        <TeacherProfilesManager
+          teachers={teachers}
+          courses={courses}
+          teacherProfiles={teacherProfiles}
+          onSaveTeacherProfile={onSaveTeacherProfile || (() => {})}
+          onOpenAddTeacher={() => setShowAddTeacherModal(true)}
+          portalRole="DEAN"
+          senderName={deanDisplayName}
+          showNotify={showNotify}
+        />
       )}
 
       {/* Top Performers Ranking */}
@@ -1685,6 +1796,16 @@ export const DeanPortal: React.FC<DeanPortalProps> = ({
           churchLogo={churchLogo}
           officialConfig={officialConfig}
           onClose={() => setIsMasterPdfOpen(false)}
+        />
+      )}
+
+      {emailModalRecipients && (
+        <SendEmailModal
+          recipients={emailModalRecipients}
+          senderName={deanDisplayName}
+          senderRole="DEAN"
+          onClose={() => setEmailModalRecipients(null)}
+          showNotify={showNotify}
         />
       )}
     </div>

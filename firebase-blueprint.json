@@ -84,19 +84,32 @@
     },
     "SecurityAlert": {
       "title": "SecurityAlert",
-      "description": "Unauthorized or invalid-credential login attempt notifications for Admin review",
+      "description": "Unauthorized, invalid-credential, or suspicious activity alerts for Admin review",
       "type": "object",
       "properties": {
         "id": { "type": "string", "description": "Unique alert document ID", "maxLength": 128 },
         "role": { "type": "string", "description": "Targeted user role", "enum": ["ADMIN", "DEAN", "REGISTRAR", "TEACHER", "STUDENT"] },
         "attemptedTarget": { "type": "string", "description": "Targeted account identifier or student ID", "maxLength": 160 },
-        "reason": { "type": "string", "description": "Reason login failed", "enum": ["WRONG_PASSKEY", "WRONG_PASSWORD", "INVALID_STUDENT_ID", "LOCKED_ACCOUNT", "SYSTEM_LOCKED"] },
+        "reason": { "type": "string", "description": "Reason alert triggered", "enum": ["WRONG_PASSKEY", "WRONG_PASSWORD", "INVALID_STUDENT_ID", "LOCKED_ACCOUNT", "SYSTEM_LOCKED", "BLOCKED_BROWSER_ATTEMPT", "BRUTE_FORCE_ATTEMPT", "SUSPICIOUS_ACTIVITY"] },
         "maskedKey": { "type": "string", "description": "Safe masked preview of entered passkey", "maxLength": 64 },
         "timestampIso": { "type": "string", "description": "ISO 8601 timestamp string", "maxLength": 64 },
         "timestampMs": { "type": "number", "description": "Epoch milliseconds for sorting" },
         "read": { "type": "boolean", "description": "Whether Admin has acknowledged the alert" },
         "deviceInfo": { "type": "string", "description": "Client device/browser summary", "maxLength": 120 },
-        "browserId": { "type": "string", "description": "Persistent browser identifier of the client", "maxLength": 128 }
+        "browserId": { "type": "string", "description": "Persistent browser identifier of the client", "maxLength": 128 },
+        "browserName": { "type": "string", "description": "Parsed browser name", "maxLength": 120 },
+        "locationLabel": { "type": "string", "description": "Resolved city/country or timezone", "maxLength": 200 },
+        "email": { "type": "string", "description": "Email associated with the actor if provided", "maxLength": 160 },
+        "severity": { "type": "string", "description": "Alert severity level", "enum": ["LOW", "MEDIUM", "HIGH", "CRITICAL"] },
+        "emailNotified": { "type": "boolean", "description": "Whether warning email was delivered to super admin" },
+        "emailDispatchStatus": { "type": "string", "description": "Email delivery status", "enum": ["SENT", "PENDING_CONFIG", "FAILED"] },
+        "emailTarget": { "type": "string", "description": "Super admin email target", "maxLength": 160 },
+        "smsNotified": { "type": "boolean", "description": "Whether warning SMS was delivered to super admin phone" },
+        "smsDispatchStatus": { "type": "string", "description": "SMS delivery status", "enum": ["SENT", "PENDING_CONFIG", "FAILED"] },
+        "smsTarget": { "type": "string", "description": "Super admin SMS phone target", "maxLength": 32 },
+        "telegramNotified": { "type": "boolean", "description": "Whether warning Telegram message was delivered to super admin" },
+        "telegramDispatchStatus": { "type": "string", "description": "Telegram delivery status", "enum": ["SENT", "PENDING_CONFIG", "FAILED"] },
+        "telegramTarget": { "type": "string", "description": "Masked Telegram chat target", "maxLength": 64 }
       },
       "required": ["id", "role", "attemptedTarget", "reason", "maskedKey", "timestampIso", "timestampMs", "read"]
     },
@@ -116,6 +129,55 @@
         "blockedBy": { "type": "string", "description": "Admin or Auto-Block policy", "maxLength": 64 }
       },
       "required": ["browserId", "blocked", "reason", "blockedAtIso", "blockedAtMs", "blockedBy"]
+    },
+    "ActiveSession": {
+      "title": "ActiveSession",
+      "description": "Live and recent user sessions showing identity, location, browser, and email",
+      "type": "object",
+      "properties": {
+        "sessionId": { "type": "string", "description": "Unique session identifier", "maxLength": 128 },
+        "role": { "type": "string", "description": "Signed-in role", "enum": ["ADMIN", "DEAN", "REGISTRAR", "TEACHER", "STUDENT"] },
+        "userId": { "type": "string", "description": "User ID or identifier", "maxLength": 160 },
+        "userName": { "type": "string", "description": "Display name", "maxLength": 160 },
+        "program": { "type": "string", "description": "Program type if student", "enum": ["Degree", "Diploma"] },
+        "email": { "type": "string", "description": "User email if entered or verified", "maxLength": 160 },
+        "browserId": { "type": "string", "description": "Persistent browser identifier", "maxLength": 128 },
+        "browserName": { "type": "string", "description": "Browser name", "maxLength": 120 },
+        "osName": { "type": "string", "description": "Operating system name", "maxLength": 64 },
+        "deviceType": { "type": "string", "description": "Device category", "enum": ["Mobile", "Tablet", "Desktop"] },
+        "deviceInfo": { "type": "string", "description": "Combined device and browser summary", "maxLength": 160 },
+        "locationLabel": { "type": "string", "description": "City, Country or Timezone", "maxLength": 200 },
+        "countryCode": { "type": "string", "description": "2-letter country code", "maxLength": 16 },
+        "timezone": { "type": "string", "description": "Browser IANA timezone", "maxLength": 80 },
+        "ipMasked": { "type": "string", "description": "Masked network IP", "maxLength": 64 },
+        "active": { "type": "boolean", "description": "Whether session is currently active" },
+        "loginAtIso": { "type": "string", "description": "Login ISO timestamp", "maxLength": 64 },
+        "loginAtMs": { "type": "number", "description": "Login epoch milliseconds" },
+        "lastSeenIso": { "type": "string", "description": "Heartbeat ISO timestamp", "maxLength": 64 },
+        "lastSeenMs": { "type": "number", "description": "Heartbeat epoch milliseconds" }
+      },
+      "required": ["sessionId", "role", "userId", "userName", "browserId", "browserName", "deviceInfo", "locationLabel", "active", "loginAtIso", "loginAtMs", "lastSeenIso", "lastSeenMs"]
+    },
+    "TeacherProfile": {
+      "title": "TeacherProfile",
+      "description": "Instructor academic profile showing graduated school, qualification, contact email, and academic credential documents",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Deterministic safe teacher profile ID", "maxLength": 128 },
+        "teacherName": { "type": "string", "description": "Instructor display name", "maxLength": 160 },
+        "email": { "type": "string", "description": "Instructor email address for school communications", "maxLength": 160 },
+        "phone": { "type": "string", "description": "Instructor contact phone number", "maxLength": 32 },
+        "photoUrl": { "type": "string", "description": "Compressed instructor portrait data URL", "maxLength": 260000 },
+        "graduatedSchool": { "type": "string", "description": "Institution or seminary where instructor graduated", "maxLength": 200 },
+        "qualification": { "type": "string", "description": "Academic degree, diploma, or credential level", "maxLength": 160 },
+        "fieldOfStudy": { "type": "string", "description": "Theological or academic specialization", "maxLength": 160 },
+        "graduationYear": { "type": "string", "description": "Year of graduation", "maxLength": 32 },
+        "bio": { "type": "string", "description": "Academic and ministry profile summary", "maxLength": 1000 },
+        "documents": { "type": "array", "description": "Up to 5 uploaded academic credential documents (PDF/Image)" },
+        "updatedAtIso": { "type": "string", "description": "Last update ISO timestamp", "maxLength": 64 },
+        "updatedAtMs": { "type": "number", "description": "Last update epoch milliseconds" }
+      },
+      "required": ["id", "teacherName", "graduatedSchool", "documents", "updatedAtIso", "updatedAtMs"]
     }
   },
   "firestore": {
@@ -157,11 +219,19 @@
     },
     "/security_alerts/{alertId}": {
       "schema": "SecurityAlert",
-      "description": "Failed or unauthorized login attempt alerts shown to Admin"
+      "description": "Failed, unauthorized, or suspicious activity alerts shown to Admin"
     },
     "/blocked_browsers/{browserId}": {
       "schema": "BlockedBrowser",
       "description": "Browsers blocked or unblocked from accessing the application link"
+    },
+    "/active_sessions/{sessionId}": {
+      "schema": "ActiveSession",
+      "description": "Live user sessions monitored by Admin"
+    },
+    "/teacher_profiles/{profileId}": {
+      "schema": "TeacherProfile",
+      "description": "Instructor profiles including graduated school, email, and credential documents"
     }
   }
 }

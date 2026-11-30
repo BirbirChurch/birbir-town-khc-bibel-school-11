@@ -22,7 +22,9 @@
   @media (max-width: 640px) {
     input:not([type="checkbox"]):not([type="radio"]):not(.compact-cell-input),
     select:not(.compact-cell-input),
-    textarea {
+    textarea,
+    .grade-entry-table input:not([type="checkbox"]):not([type="radio"]),
+    .grade-entry-table select {
       font-size: 16px !important;
     }
   }
@@ -35,6 +37,21 @@
 /* Smooth momentum touch scrolling for horizontal tables and tab strips */
 .overflow-x-auto {
   -webkit-overflow-scrolling: touch;
+}
+
+/* Cross-browser row-by-row grade entry table scrolling & touch behavior */
+.grade-entry-scroll {
+  width: 100%;
+  overflow-x: auto;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+  scrollbar-gutter: stable;
+}
+
+.grade-entry-table input,
+.grade-entry-table select {
+  touch-action: manipulation;
 }
 
 /* Hide scrollbars cleanly for swipeable mobile tab bars */
