@@ -286,7 +286,8 @@ export async function dispatchAdminSecurityEmailNotification(payload: {
     const resp = await fetch('/api/security/notify-admin', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      signal: AbortSignal.timeout(8000),
+      keepalive: true,
+      signal: AbortSignal.timeout(20000),
       body: JSON.stringify(payload)
     });
     if (resp.ok || resp.status === 429) {
@@ -297,15 +298,22 @@ export async function dispatchAdminSecurityEmailNotification(payload: {
       delivered: false,
       status: 'FAILED',
       targetEmail: 'gela.desta@gmail.com',
-      error: `HTTP ${resp.status}`
+      telegramDelivered: false,
+      telegramStatus: 'FAILED',
+      error: `HTTP ${resp.status}`,
+      telegramError: `HTTP ${resp.status}`
     };
   } catch (err: unknown) {
+    const errMsg = err instanceof Error ? err.message : 'Network error';
     return {
       ok: false,
       delivered: false,
       status: 'FAILED',
       targetEmail: 'gela.desta@gmail.com',
-      error: err instanceof Error ? err.message : 'Network error'
+      telegramDelivered: false,
+      telegramStatus: 'FAILED',
+      error: errMsg,
+      telegramError: errMsg
     };
   }
 }

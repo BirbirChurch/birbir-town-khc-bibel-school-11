@@ -30,7 +30,7 @@ const app = express();
 app.set('trust proxy', true);
 app.use(express.json({ limit: '64kb' }));
 
-// Simple in-memory rate limiting for outbound email & SMS alerts
+// Simple in-memory rate limiting for outbound email, SMS, and Telegram alerts
 const emailDispatchTimestamps: number[] = [];
 const perIpHits = new Map<string, { count: number; resetAt: number }>();
 
@@ -40,12 +40,27 @@ const perIpSmsHits = new Map<string, { count: number; resetAt: number }>();
 const telegramDispatchTimestamps: number[] = [];
 const perIpTelegramHits = new Map<string, { count: number; resetAt: number }>();
 
+const perIpTestHits = new Map<string, { count: number; resetAt: number }>();
+
+function checkTestRateLimit(ipKey: string, channel: 'email' | 'sms' | 'telegram'): boolean {
+  const now = Date.now();
+  const key = `${channel}:${ipKey}`;
+  const entry = perIpTestHits.get(key);
+  if (!entry || now > entry.resetAt) {
+    perIpTestHits.set(key, { count: 1, resetAt: now + 5 * 60 * 1000 });
+    return true;
+  }
+  if (entry.count >= 12) return false;
+  entry.count += 1;
+  return true;
+}
+
 function checkEmailRateLimit(ipKey: string): boolean {
   const now = Date.now();
   while (emailDispatchTimestamps.length > 0 && now - emailDispatchTimestamps[0] > 5 * 60 * 1000) {
     emailDispatchTimestamps.shift();
   }
-  if (emailDispatchTimestamps.length >= 12) {
+  if (emailDispatchTimestamps.length >= 80) {
     return false;
   }
 
@@ -53,7 +68,7 @@ function checkEmailRateLimit(ipKey: string): boolean {
   if (!entry || now > entry.resetAt) {
     perIpHits.set(ipKey, { count: 1, resetAt: now + 5 * 60 * 1000 });
   } else {
-    if (entry.count >= 6) return false;
+    if (entry.count >= 30) return false;
     entry.count += 1;
   }
 
@@ -66,7 +81,7 @@ function checkSmsRateLimit(ipKey: string): boolean {
   while (smsDispatchTimestamps.length > 0 && now - smsDispatchTimestamps[0] > 5 * 60 * 1000) {
     smsDispatchTimestamps.shift();
   }
-  if (smsDispatchTimestamps.length >= 12) {
+  if (smsDispatchTimestamps.length >= 40) {
     return false;
   }
 
@@ -74,7 +89,7 @@ function checkSmsRateLimit(ipKey: string): boolean {
   if (!entry || now > entry.resetAt) {
     perIpSmsHits.set(ipKey, { count: 1, resetAt: now + 5 * 60 * 1000 });
   } else {
-    if (entry.count >= 6) return false;
+    if (entry.count >= 20) return false;
     entry.count += 1;
   }
 
@@ -87,7 +102,7 @@ function checkTelegramRateLimit(ipKey: string): boolean {
   while (telegramDispatchTimestamps.length > 0 && now - telegramDispatchTimestamps[0] > 5 * 60 * 1000) {
     telegramDispatchTimestamps.shift();
   }
-  if (telegramDispatchTimestamps.length >= 20) {
+  if (telegramDispatchTimestamps.length >= 100) {
     return false;
   }
 
@@ -95,7 +110,7 @@ function checkTelegramRateLimit(ipKey: string): boolean {
   if (!entry || now > entry.resetAt) {
     perIpTelegramHits.set(ipKey, { count: 1, resetAt: now + 5 * 60 * 1000 });
   } else {
-    if (entry.count >= 10) return false;
+    if (entry.count >= 35) return false;
     entry.count += 1;
   }
 
@@ -291,6 +306,8 @@ async function sendServerEmail(params: {
   const resendKey = (process.env.RESEND_API_KEY || '').trim();
   const safeSubject = String(params.subject || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 180);
 
+  let smtpErrorMsg: string | undefined;
+
   if (smtpUser && smtpPass) {
     try {
       const transporter = smtpHost
@@ -298,11 +315,17 @@ async function sendServerEmail(params: {
             host: smtpHost,
             port: Number.isFinite(smtpPort) ? smtpPort : 465,
             secure: smtpPort === 465,
-            auth: { user: smtpUser, pass: smtpPass }
+            auth: { user: smtpUser, pass: smtpPass },
+            connectionTimeout: 6000,
+            greetingTimeout: 6000,
+            socketTimeout: 8000
           })
         : nodemailer.createTransport({
             service: 'gmail',
-            auth: { user: smtpUser, pass: smtpPass }
+            auth: { user: smtpUser, pass: smtpPass },
+            connectionTimeout: 6000,
+            greetingTimeout: 6000,
+            socketTimeout: 8000
           });
 
       await transporter.sendMail({
@@ -314,8 +337,10 @@ async function sendServerEmail(params: {
       });
       return { delivered: true, status: 'SENT', provider: 'SMTP' };
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'SMTP delivery failed';
-      return { delivered: false, status: 'FAILED', provider: 'SMTP', error: msg };
+      smtpErrorMsg = err instanceof Error ? err.message : 'SMTP delivery failed';
+      if (!resendKey) {
+        return { delivered: false, status: 'FAILED', provider: 'SMTP', error: smtpErrorMsg };
+      }
     }
   }
 
@@ -339,12 +364,23 @@ async function sendServerEmail(params: {
       });
       if (!resp.ok) {
         const errBody = await resp.text().catch(() => '');
-        return { delivered: false, status: 'FAILED', provider: 'RESEND', error: `HTTP ${resp.status} ${errBody.slice(0, 120)}` };
+        const resendErr = `HTTP ${resp.status} ${errBody.slice(0, 120)}`;
+        return {
+          delivered: false,
+          status: 'FAILED',
+          provider: smtpErrorMsg ? 'SMTP+RESEND' : 'RESEND',
+          error: smtpErrorMsg ? `${smtpErrorMsg}; Resend: ${resendErr}` : resendErr
+        };
       }
       return { delivered: true, status: 'SENT', provider: 'RESEND' };
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Resend delivery failed';
-      return { delivered: false, status: 'FAILED', provider: 'RESEND', error: msg };
+      return {
+        delivered: false,
+        status: 'FAILED',
+        provider: smtpErrorMsg ? 'SMTP+RESEND' : 'RESEND',
+        error: smtpErrorMsg ? `${smtpErrorMsg}; Resend: ${msg}` : msg
+      };
     }
   }
 
@@ -442,7 +478,7 @@ async function dispatchAdminWarningSms(params: {
 
       const resp = await fetch('https://api.afromessage.com/api/send', {
         method: 'POST',
-        signal: AbortSignal.timeout(6000),
+        signal: AbortSignal.timeout(3000),
         headers: {
           Authorization: `Bearer ${afroToken}`,
           'Content-Type': 'application/json'
@@ -481,7 +517,7 @@ async function dispatchAdminWarningSms(params: {
         `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(twilioSid)}/Messages.json`,
         {
           method: 'POST',
-          signal: AbortSignal.timeout(6000),
+          signal: AbortSignal.timeout(3000),
           headers: {
             Authorization: `Basic ${authHeader}`,
             'Content-Type': 'application/x-www-form-urlencoded'
@@ -560,24 +596,36 @@ async function dispatchAdminWarningTelegram(params: {
     return { delivered: false, status: 'PENDING_CONFIG', provider: 'NONE' };
   }
 
-  try {
-    const safeText = String(params.htmlText || '').trim().slice(0, 3800);
-    const resp = await fetch(`https://api.telegram.org/bot${encodeURIComponent(botToken)}/sendMessage`, {
-      method: 'POST',
-      signal: AbortSignal.timeout(6000),
-      headers: {
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({
-        chat_id: chatId,
-        text: safeText,
-        parse_mode: 'HTML',
-        disable_web_page_preview: true
-      })
-    });
-    const json = (await resp.json().catch(() => null)) as Record<string, unknown> | null;
-    if (!resp.ok || json?.ok !== true) {
+  const safeText = String(params.htmlText || '').trim().slice(0, 3800);
+  const endpoint = `https://api.telegram.org/bot${encodeURIComponent(botToken)}/sendMessage`;
+
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    try {
+      const resp = await fetch(endpoint, {
+        method: 'POST',
+        signal: AbortSignal.timeout(5500),
+        headers: {
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          chat_id: chatId,
+          text: safeText,
+          parse_mode: 'HTML',
+          disable_web_page_preview: true
+        })
+      });
+      const json = (await resp.json().catch(() => null)) as Record<string, unknown> | null;
+      if (resp.ok && json?.ok === true) {
+        return { delivered: true, status: 'SENT', provider: 'TELEGRAM' };
+      }
+
       const desc = typeof json?.description === 'string' ? json.description : '';
+      const isRetryable = resp.status >= 500 || resp.status === 429;
+      if (attempt < 2 && isRetryable) {
+        await new Promise((r) => setTimeout(r, 350));
+        continue;
+      }
+
       const errMsg =
         resp.status === 401 || resp.status === 404
           ? `Telegram HTTP ${resp.status} (Invalid TELEGRAM_BOT_TOKEN in Settings -> Secrets)`
@@ -585,12 +633,17 @@ async function dispatchAdminWarningTelegram(params: {
           ? `Telegram HTTP 400 (${desc || 'Invalid TELEGRAM_CHAT_ID or send /start to your bot first'})`
           : `Telegram ${desc || `HTTP ${resp.status}`}`;
       return { delivered: false, status: 'FAILED', provider: 'TELEGRAM', error: errMsg.slice(0, 180) };
+    } catch (err: unknown) {
+      if (attempt < 2) {
+        await new Promise((r) => setTimeout(r, 350));
+        continue;
+      }
+      const msg = err instanceof Error ? err.message : 'Telegram delivery failed';
+      return { delivered: false, status: 'FAILED', provider: 'TELEGRAM', error: msg };
     }
-    return { delivered: true, status: 'SENT', provider: 'TELEGRAM' };
-  } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : 'Telegram delivery failed';
-    return { delivered: false, status: 'FAILED', provider: 'TELEGRAM', error: msg };
   }
+
+  return { delivered: false, status: 'FAILED', provider: 'TELEGRAM', error: 'Telegram delivery failed' };
 }
 
 // API: Resolve active user's network location & masked IP
@@ -666,11 +719,19 @@ app.post('/api/security/notify-admin', async (req: Request, res: Response) => {
   const timestampIso = String(body.timestampIso || new Date().toISOString()).slice(0, 64);
   const summaryAm = String(body.summaryAm || '').slice(0, 300);
 
-  // Enrich with server-verified geo if client didn't have one
+  // Enrich with server-verified geo with a strict 1200ms cap so Email/Telegram dispatch is never stalled
   const privateIp = isPrivateOrLocalIp(clientIp);
-  const serverGeo = privateIp ? null : await lookupPublicIpGeo(clientIp);
-  const locationLabel = String(
-    body.locationLabel || serverGeo?.locationLabel || 'Unknown / Timezone Only'
+  const serverGeo = privateIp
+    ? null
+    : await Promise.race([
+        lookupPublicIpGeo(clientIp).catch(() => null),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 1200))
+      ]);
+  const clientLoc = String(body.locationLabel || '').trim();
+  const locationLabel = (
+    serverGeo?.locationLabel && clientLoc && !clientLoc.includes(serverGeo.locationLabel)
+      ? `${serverGeo.locationLabel} (${clientLoc})`
+      : serverGeo?.locationLabel || clientLoc || 'Unknown / Timezone Only'
   ).slice(0, 200);
   const ipMasked = privateIp ? 'Local / Private Network' : maskIpAddress(clientIp);
 
@@ -739,24 +800,44 @@ app.post('/api/security/notify-admin', async (req: Request, res: Response) => {
     browserId ? `• <b>Browser ID:</b> <code>${escapeHtml(browserId)}</code>` : '',
     `• <b>Time:</b> <code>${escapeHtml(timestampIso)}</code>`
   ]
-    .filter((line) => line !== undefined && line !== null)
+    .filter(Boolean)
     .join('\n');
 
   const tgCfg = getTelegramProviderConfig();
+  const smsCfg = getSmsProviderConfig();
+  const smsPromise: Promise<{ delivered: boolean; status: 'SENT' | 'PENDING_CONFIG' | 'FAILED'; provider: string; error?: string }> =
+    !smsAllowed
+      ? Promise.resolve({ delivered: false, status: 'FAILED', provider: 'RATE_LIMITED', error: 'Rate limit exceeded' })
+      : !smsCfg.configured
+      ? Promise.resolve({ delivered: false, status: 'PENDING_CONFIG', provider: 'NONE' })
+      : Promise.race([
+          dispatchAdminWarningSms({ text: smsText }),
+          new Promise<{ delivered: false; status: 'FAILED'; provider: string; error: string }>((resolve) =>
+            setTimeout(
+              () =>
+                resolve({
+                  delivered: false,
+                  status: 'FAILED',
+                  provider: smsCfg.provider,
+                  error: 'SMS gateway timed out'
+                }),
+              3500
+            )
+          )
+        ]);
+
   const [emailResult, smsResult, telegramResult] = await Promise.all([
     emailAllowed
       ? dispatchAdminWarningEmail({ subject, text, html })
       : Promise.resolve({ delivered: false, status: 'FAILED' as const, provider: 'RATE_LIMITED', error: 'Rate limit exceeded' }),
-    smsAllowed
-      ? dispatchAdminWarningSms({ text: smsText })
-      : Promise.resolve({ delivered: false, status: 'FAILED' as const, provider: 'RATE_LIMITED', error: 'Rate limit exceeded' }),
+    smsPromise,
     telegramAllowed
       ? dispatchAdminWarningTelegram({ htmlText: telegramHtml })
       : Promise.resolve({ delivered: false, status: 'FAILED' as const, provider: 'RATE_LIMITED', error: 'Rate limit exceeded' })
   ]);
 
   res.json({
-    ok: true,
+    ok: emailResult.delivered || telegramResult.delivered || smsResult.delivered,
     targetEmail: DEFAULT_ADMIN_ALERT_EMAIL,
     ...emailResult,
     smsDelivered: smsResult.delivered,
@@ -776,7 +857,7 @@ app.post('/api/security/notify-admin', async (req: Request, res: Response) => {
 // API: Manual Admin test email endpoint
 app.post('/api/security/test-email', async (req: Request, res: Response) => {
   const clientIp = extractClientIp(req);
-  if (!checkEmailRateLimit(clientIp || 'test')) {
+  if (!checkTestRateLimit(clientIp || 'test', 'email')) {
     res.status(429).json({
       ok: false,
       delivered: false,
@@ -808,7 +889,7 @@ app.post('/api/security/test-email', async (req: Request, res: Response) => {
 // API: Manual Admin test SMS endpoint (0925701628 / +251925701628)
 app.post('/api/security/test-sms', async (req: Request, res: Response) => {
   const clientIp = extractClientIp(req);
-  if (!checkSmsRateLimit(clientIp || 'test-sms')) {
+  if (!checkTestRateLimit(clientIp || 'test-sms', 'sms')) {
     res.status(429).json({
       ok: false,
       delivered: false,
@@ -837,7 +918,7 @@ app.post('/api/security/test-sms', async (req: Request, res: Response) => {
 app.post('/api/security/test-telegram', async (req: Request, res: Response) => {
   const clientIp = extractClientIp(req);
   const tgCfg = getTelegramProviderConfig();
-  if (!checkTelegramRateLimit(clientIp || 'test-telegram')) {
+  if (!checkTestRateLimit(clientIp || 'test-telegram', 'telegram')) {
     res.status(429).json({
       ok: false,
       delivered: false,

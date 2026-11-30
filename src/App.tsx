@@ -1517,12 +1517,21 @@ export default function App() {
       };
 
       setSecurityAlerts((prev) => [newAlert, ...prev].slice(0, 100));
-      void recordSecurityAlertToFirestore(newAlert);
+      const createAlertPromise = recordSecurityAlertToFirestore(newAlert);
 
-      // Enrich context if not cached yet, then dispatch Email, SMS & Telegram warnings
+      // Enrich context quickly (max 1.2s wait on cold page load), then dispatch Email, SMS & Telegram warnings
       void (async () => {
-        const freshCtx = clientContextRef.current || (await resolveClientContext().catch(() => null));
-        if (freshCtx) clientContextRef.current = freshCtx;
+        const freshCtx =
+          clientContextRef.current ||
+          (await Promise.race([
+            resolveClientContext()
+              .then((ctx) => {
+                clientContextRef.current = ctx;
+                return ctx;
+              })
+              .catch(() => null),
+            new Promise<null>((resolve) => setTimeout(() => resolve(null), 1200))
+          ]));
         const emailLocation = freshCtx?.locationLabel || resolvedLocation;
         const emailBrowser = freshCtx?.deviceInfo || resolvedDeviceInfo;
 
@@ -1541,9 +1550,10 @@ export default function App() {
           summaryAm: attempt.summaryAm
         });
 
+        const resolvedEmailStatus = dispatchRes.status || 'FAILED';
         const resolvedSmsStatus = dispatchRes.smsStatus || 'PENDING_CONFIG';
         const resolvedSmsTarget = dispatchRes.targetPhone || '+251925701628';
-        const resolvedTgStatus = dispatchRes.telegramStatus || 'PENDING_CONFIG';
+        const resolvedTgStatus = dispatchRes.telegramStatus || 'FAILED';
         const resolvedTgTarget = dispatchRes.telegramTarget || 'Telegram Admin';
 
         setSecurityAlerts((prev) =>
@@ -1552,8 +1562,8 @@ export default function App() {
               ? {
                   ...a,
                   locationLabel: emailLocation,
-                  emailNotified: dispatchRes.status === 'SENT',
-                  emailDispatchStatus: dispatchRes.status,
+                  emailNotified: resolvedEmailStatus === 'SENT',
+                  emailDispatchStatus: resolvedEmailStatus,
                   emailTarget: dispatchRes.targetEmail || 'gela.desta@gmail.com',
                   smsNotified: resolvedSmsStatus === 'SENT',
                   smsDispatchStatus: resolvedSmsStatus,
@@ -1565,9 +1575,10 @@ export default function App() {
               : a
           )
         );
+        await createAlertPromise;
         void updateSecurityAlertEmailStatusInFirestore(
           alertId,
-          dispatchRes.status,
+          resolvedEmailStatus,
           dispatchRes.targetEmail || 'gela.desta@gmail.com',
           {
             status: resolvedSmsStatus,
@@ -1583,6 +1594,7 @@ export default function App() {
       if (countTowardsAutoBlock) {
         const threshold = autoBlockThresholdRef.current;
         if (threshold > 0 && nextFailCount >= threshold && currentUser?.role !== 'ADMIN') {
+          blockedAttemptReportedAtRef.current = now;
           const autoRecord: BlockedBrowserRecord = {
             browserId: currentBrowserId,
             blocked: true,
@@ -1822,6 +1834,84 @@ export default function App() {
   const handleDeleteSecurityAlert = (id: string) => {
     setSecurityAlerts((prev) => prev.filter((a) => a.id !== id));
     void deleteSecurityAlertInFirestore(id);
+  };
+
+  const handleRetrySecurityAlert = async (alert: FailedLoginAlert) => {
+    showNotification(
+      t('የደህንነት ማስጠንቀቂያውን በኢሜይልና በቴሌግራም እንደገና በመላክ ላይ...', 'Resending security alert via Email & Telegram...'),
+      'info'
+    );
+    const dispatchRes = await dispatchAdminSecurityEmailNotification({
+      severity: alert.severity || 'HIGH',
+      role: alert.role,
+      reason: alert.reason,
+      attemptedTarget: alert.attemptedTarget,
+      maskedKey: alert.maskedKey,
+      actorEmail: alert.email,
+      browserName: alert.browserName || alert.deviceInfo,
+      deviceInfo: alert.deviceInfo,
+      browserId: alert.browserId,
+      locationLabel: alert.locationLabel,
+      timestampIso: alert.timestampIso
+    });
+
+    const resolvedEmailStatus = dispatchRes.status || 'FAILED';
+    const resolvedSmsStatus = dispatchRes.smsStatus || alert.smsDispatchStatus || 'PENDING_CONFIG';
+    const resolvedSmsTarget = dispatchRes.targetPhone || alert.smsTarget || '+251925701628';
+    const resolvedTgStatus = dispatchRes.telegramStatus || 'FAILED';
+    const resolvedTgTarget = dispatchRes.telegramTarget || alert.telegramTarget || 'Telegram Admin';
+
+    setSecurityAlerts((prev) =>
+      prev.map((a) =>
+        a.id === alert.id
+          ? {
+              ...a,
+              emailNotified: resolvedEmailStatus === 'SENT',
+              emailDispatchStatus: resolvedEmailStatus,
+              emailTarget: dispatchRes.targetEmail || 'gela.desta@gmail.com',
+              smsNotified: resolvedSmsStatus === 'SENT',
+              smsDispatchStatus: resolvedSmsStatus,
+              smsTarget: resolvedSmsTarget,
+              telegramNotified: resolvedTgStatus === 'SENT',
+              telegramDispatchStatus: resolvedTgStatus,
+              telegramTarget: resolvedTgTarget
+            }
+          : a
+      )
+    );
+    void updateSecurityAlertEmailStatusInFirestore(
+      alert.id,
+      resolvedEmailStatus,
+      dispatchRes.targetEmail || 'gela.desta@gmail.com',
+      { status: resolvedSmsStatus, targetPhone: resolvedSmsTarget },
+      { status: resolvedTgStatus, target: resolvedTgTarget }
+    );
+
+    if (resolvedEmailStatus === 'SENT' && resolvedTgStatus === 'SENT') {
+      showNotification(
+        t('✅ ማስጠንቀቂያው በኢሜይልና በቴሌግራም በስኬት ተልኳል!', '✅ Security alert resent via both Email & Telegram!'),
+        'success'
+      );
+    } else if (resolvedEmailStatus === 'SENT' || resolvedTgStatus === 'SENT') {
+      const partErr = [
+        resolvedEmailStatus !== 'SENT' ? `Email: ${dispatchRes.error || resolvedEmailStatus}` : '',
+        resolvedTgStatus !== 'SENT' ? `Telegram: ${dispatchRes.telegramError || resolvedTgStatus}` : ''
+      ]
+        .filter(Boolean)
+        .join(' | ');
+      showNotification(
+        t(`⚠️ በከፊል ተልኳል (${partErr})`, `⚠️ Partially sent (${partErr})`),
+        'warning'
+      );
+    } else {
+      showNotification(
+        t(
+          `❌ አልተሳካም፦ Email (${dispatchRes.error || 'Error'}) | Telegram (${dispatchRes.telegramError || 'Error'})`,
+          `❌ Resend failed: Email (${dispatchRes.error || 'Error'}) | Telegram (${dispatchRes.telegramError || 'Error'})`
+        ),
+        'error'
+      );
+    }
   };
 
   const handleClearAllSecurityAlerts = () => {
@@ -2867,6 +2957,7 @@ export default function App() {
                 onSendTestAdminEmail={handleSendTestAdminEmail}
                 onSendTestAdminSms={handleSendTestAdminSms}
                 onSendTestAdminTelegram={handleSendTestAdminTelegram}
+                onRetrySecurityAlert={handleRetrySecurityAlert}
                 onBlockBrowserFromSession={handleBlockBrowserFromSession}
                 onDeleteActiveSession={handleDeleteActiveSession}
                 teacherProfiles={teacherProfiles}

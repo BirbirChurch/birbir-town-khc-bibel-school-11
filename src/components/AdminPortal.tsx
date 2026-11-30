@@ -173,6 +173,7 @@ interface AdminPortalProps {
   onSendTestAdminEmail?: () => Promise<void> | void;
   onSendTestAdminSms?: () => Promise<void> | void;
   onSendTestAdminTelegram?: () => Promise<void> | void;
+  onRetrySecurityAlert?: (alert: FailedLoginAlert) => Promise<void> | void;
   onBlockBrowserFromSession?: (session: ActiveSessionRecord) => void;
   onDeleteActiveSession?: (sessionId: string) => void;
   teacherProfiles?: TeacherProfile[];
@@ -259,6 +260,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   onSendTestAdminEmail,
   onSendTestAdminSms,
   onSendTestAdminTelegram,
+  onRetrySecurityAlert,
   onBlockBrowserFromSession,
   onDeleteActiveSession,
   teacherProfiles = [],
@@ -273,6 +275,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   const [isSendingTestEmail, setIsSendingTestEmail] = useState(false);
   const [isSendingTestSms, setIsSendingTestSms] = useState(false);
   const [isSendingTestTelegram, setIsSendingTestTelegram] = useState(false);
+  const [retryingAlertId, setRetryingAlertId] = useState<string | null>(null);
   const securityAlertsSectionRef = useRef<HTMLDivElement | null>(null);
 
   const unreadSecurityAlerts = React.useMemo(
@@ -2451,6 +2454,27 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                               }
                               return null;
                             })()}
+                            {onRetrySecurityAlert &&
+                              ((!alert.emailNotified && alert.emailDispatchStatus !== 'SENT') ||
+                                (!alert.telegramNotified && alert.telegramDispatchStatus !== 'SENT')) && (
+                                <button
+                                  type="button"
+                                  disabled={retryingAlertId === alert.id}
+                                  onClick={async () => {
+                                    setRetryingAlertId(alert.id);
+                                    try {
+                                      await onRetrySecurityAlert(alert);
+                                    } finally {
+                                      setRetryingAlertId(null);
+                                    }
+                                  }}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 bg-sky-700 hover:bg-sky-800 disabled:opacity-60 text-white rounded-lg text-[11px] font-bold cursor-pointer"
+                                  title={t('በኢሜይልና በቴሌግራም እንደገና ላክ', 'Resend alert via Email & Telegram')}
+                                >
+                                  <RefreshCw className={`w-3 h-3 ${retryingAlertId === alert.id ? 'animate-spin' : ''}`} />
+                                  <span>{t('እንደገና ላክ', 'Resend')}</span>
+                                </button>
+                              )}
                             {!alert.read && onMarkSecurityAlertRead && (
                               <button
                                 type="button"
@@ -2609,6 +2633,27 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                                   }
                                   return null;
                                 })()}
+                                {onRetrySecurityAlert &&
+                                  ((!alert.emailNotified && alert.emailDispatchStatus !== 'SENT') ||
+                                    (!alert.telegramNotified && alert.telegramDispatchStatus !== 'SENT')) && (
+                                    <button
+                                      type="button"
+                                      disabled={retryingAlertId === alert.id}
+                                      onClick={async () => {
+                                        setRetryingAlertId(alert.id);
+                                        try {
+                                          await onRetrySecurityAlert(alert);
+                                        } finally {
+                                          setRetryingAlertId(null);
+                                        }
+                                      }}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 bg-sky-700 hover:bg-sky-800 disabled:opacity-60 text-white rounded-lg text-[11px] font-bold cursor-pointer"
+                                      title={t('በኢሜይልና በቴሌግራም እንደገና ላክ', 'Resend alert via Email & Telegram')}
+                                    >
+                                      <RefreshCw className={`w-3 h-3 ${retryingAlertId === alert.id ? 'animate-spin' : ''}`} />
+                                      <span>{t('እንደገና ላክ', 'Resend')}</span>
+                                    </button>
+                                  )}
                                 {!alert.read && onMarkSecurityAlertRead && (
                                   <button
                                     type="button"
