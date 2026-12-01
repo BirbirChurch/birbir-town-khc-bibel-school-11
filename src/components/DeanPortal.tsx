@@ -28,9 +28,10 @@ import {
   Building2,
   Mail,
   Send,
-  Wallet
+  Wallet,
+  Megaphone
 } from 'lucide-react';
-import { Course, FinancialLedgerEntry, GradeBreakdown, OfficialSignaturesConfig, ProgramType, SemesterReleaseConfig, Student, StudentFeePayment, TeacherProfile } from '../types.ts';
+import { Course, FinancialLedgerEntry, GradeBreakdown, OfficialSignaturesConfig, ProgramType, SchoolAnnouncement, SemesterReleaseConfig, Student, StudentFeePayment, TeacherProfile } from '../types.ts';
 import { FirebaseConnectionReport } from '../services/firebaseSync.ts';
 import { sortStudentsByAmharicName } from '../utils/amharicSort.ts';
 import { calculateGradeDetails, calculateStudentGPA, getCourseAssessmentConfig, getCourseAssessmentItems, getCriterionScore, getEffectiveGradeValues, getGradeKey, rankStudentsByPerformance, RankedStudentEntry, resolveGradeBreakdown } from '../utils/gradeCalculations.ts';
@@ -49,6 +50,7 @@ import { BatchScoreFillModal } from './BatchScoreFillModal.tsx';
 import { TeacherProfilesManager } from './TeacherProfilesManager.tsx';
 import { SendEmailModal } from './SendEmailModal.tsx';
 import { FinanceManager } from './FinanceManager.tsx';
+import { StudentAnnouncementsManager } from './StudentAnnouncementsManager.tsx';
 import { SchoolEmailRecipient } from '../utils/clientContext.ts';
 import { syncGradesToFirestore } from '../services/firebaseSync.ts';
 import {
@@ -115,6 +117,9 @@ interface DeanPortalProps {
   onDeleteFeePayment?: (paymentId: string) => Promise<void> | void;
   onSaveLedgerEntry?: (entry: FinancialLedgerEntry) => Promise<void> | void;
   onDeleteLedgerEntry?: (entryId: string) => Promise<void> | void;
+  announcements?: SchoolAnnouncement[];
+  onSaveAnnouncement?: (ann: SchoolAnnouncement) => Promise<void> | void;
+  onDeleteAnnouncement?: (id: string) => Promise<void> | void;
   deanDisplayName?: string;
 }
 
@@ -169,10 +174,13 @@ export const DeanPortal: React.FC<DeanPortalProps> = ({
   onDeleteFeePayment,
   onSaveLedgerEntry,
   onDeleteLedgerEntry,
+  announcements = [],
+  onSaveAnnouncement,
+  onDeleteAnnouncement,
   deanDisplayName = 'Academic Dean'
 }) => {
   const { lang, t } = useLanguage();
-  const [activeTab, setActiveTab] = useState<'courses' | 'supervision' | 'transcripts' | 'teachers' | 'teacher_profiles' | 'finance' | 'graduation' | 'official_signatures'>('courses');
+  const [activeTab, setActiveTab] = useState<'courses' | 'supervision' | 'transcripts' | 'teachers' | 'teacher_profiles' | 'finance' | 'announcements' | 'graduation' | 'official_signatures'>('courses');
   const [emailModalRecipients, setEmailModalRecipients] = useState<SchoolEmailRecipient[] | null>(null);
   const [courseProgramFilter, setCourseProgramFilter] = useState<'ALL' | ProgramType>('ALL');
   const [newYearInput, setNewYearInput] = useState('');
@@ -947,6 +955,23 @@ export const DeanPortal: React.FC<DeanPortalProps> = ({
         </button>
 
         <button
+          onClick={() => setActiveTab('announcements')}
+          className={`py-2.5 px-3.5 sm:px-4 text-xs font-bold rounded-t-xl transition-all border-b-2 flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0 min-h-[44px] ${
+            activeTab === 'announcements'
+              ? 'border-amber-600 text-amber-900 bg-white shadow-xs'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
+          }`}
+        >
+          <Megaphone className="w-4 h-4 text-amber-600 shrink-0" />
+          <span>{t('የተማሪ ማሳወቂያዎች', 'Student Notices')}</span>
+          {announcements.filter((a) => a.active).length > 0 && (
+            <span className="bg-amber-500 text-slate-950 text-[10px] font-black px-1.5 py-0.5 rounded-full">
+              {announcements.filter((a) => a.active).length}
+            </span>
+          )}
+        </button>
+
+        <button
           onClick={() => setActiveTab('graduation')}
           className={`py-2.5 px-3.5 sm:px-4 text-xs font-bold rounded-t-xl transition-all border-b-2 flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0 min-h-[44px] ${
             activeTab === 'graduation'
@@ -1001,6 +1026,9 @@ export const DeanPortal: React.FC<DeanPortalProps> = ({
           currentSemester={currentSemester}
           availableYears={availableYears}
           allowEditDelete={true}
+          teacherProfiles={teacherProfiles}
+          senderName={deanDisplayName}
+          senderRole="DEAN"
         />
       )}
 
@@ -1513,6 +1541,9 @@ export const DeanPortal: React.FC<DeanPortalProps> = ({
           onOpenAddTeacher={() => setShowAddTeacherModal(true)}
           portalRole="DEAN"
           senderName={deanDisplayName}
+          availableYears={availableYears}
+          currentYear={currentYear}
+          currentSemester={currentSemester}
           showNotify={showNotify}
         />
       )}
@@ -1694,6 +1725,22 @@ export const DeanPortal: React.FC<DeanPortalProps> = ({
           onDeleteLedgerEntry={onDeleteLedgerEntry || (() => {})}
           portalRole="DEAN"
           recordedByName={deanDisplayName}
+          showNotify={showNotify}
+        />
+      )}
+
+      {/* TAB: Student Announcements & Email Broadcast Center */}
+      {activeTab === 'announcements' && (
+        <StudentAnnouncementsManager
+          students={students}
+          announcements={announcements}
+          currentYear={currentYear}
+          currentSemester={currentSemester}
+          availableYears={availableYears}
+          onSaveAnnouncement={onSaveAnnouncement || (() => {})}
+          onDeleteAnnouncement={onDeleteAnnouncement || (() => {})}
+          portalRole="DEAN"
+          publisherName={deanDisplayName}
           showNotify={showNotify}
         />
       )}

@@ -34,6 +34,7 @@ import { isSafeTeacherDocumentDataUrl, makeTeacherProfileId } from '../services/
 import { SchoolEmailRecipient } from '../utils/clientContext.ts';
 import { formatCourseTitle, useLanguage } from '../utils/i18n.tsx';
 import { SendEmailModal } from './SendEmailModal.tsx';
+import { InstructorAssignmentEmailModal } from './InstructorAssignmentEmailModal.tsx';
 
 interface TeacherProfilesManagerProps {
   teachers: string[];
@@ -43,6 +44,9 @@ interface TeacherProfilesManagerProps {
   onOpenAddTeacher?: () => void;
   portalRole: 'ADMIN' | 'DEAN';
   senderName: string;
+  availableYears?: string[];
+  currentYear?: string;
+  currentSemester?: string;
   showNotify: (msg: string, type?: 'success' | 'error' | 'warning' | 'info') => void;
 }
 
@@ -70,6 +74,9 @@ export const TeacherProfilesManager: React.FC<TeacherProfilesManagerProps> = ({
   onOpenAddTeacher,
   portalRole,
   senderName,
+  availableYears = ['2018', '2019', '2020', '2021', '2022', '2023', '2024', '2025'],
+  currentYear = '2019',
+  currentSemester = '1',
   showNotify
 }) => {
   const { lang, t } = useLanguage();
@@ -86,8 +93,13 @@ export const TeacherProfilesManager: React.FC<TeacherProfilesManagerProps> = ({
   // Document preview modal
   const [previewDoc, setPreviewDoc] = useState<{ teacherName: string; doc: TeacherDocument } | null>(null);
 
-  // Send Email Modal
-  const [emailModalRecipients, setEmailModalRecipients] = useState<SchoolEmailRecipient[] | null>(null);
+  // Send Email Modal (general email) & Selective Assignment Email Modal (year/course picker)
+  const [emailModalState, setEmailModalState] = useState<{
+    recipients: SchoolEmailRecipient[];
+    initialSubject?: string;
+    initialMessage?: string;
+  } | null>(null);
+  const [selectiveScheduleTeacher, setSelectiveScheduleTeacher] = useState<string | null>(null);
 
   const validTeachers = useMemo(
     () => teachers.filter((tr) => tr && !tr.includes('—')),
@@ -356,7 +368,7 @@ export const TeacherProfilesManager: React.FC<TeacherProfilesManagerProps> = ({
       );
       return;
     }
-    setEmailModalRecipients(withEmail);
+    setEmailModalState({ recipients: withEmail });
   };
 
   return (
@@ -663,18 +675,31 @@ export const TeacherProfilesManager: React.FC<TeacherProfilesManagerProps> = ({
                   </button>
 
                   {hasEmail ? (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setEmailModalRecipients([
-                          { name: teacherName, email: profile.email!.trim(), role: 'TEACHER' }
-                        ])
-                      }
-                      className="inline-flex items-center justify-center gap-1.5 bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold py-2 px-3 rounded-xl cursor-pointer min-h-[38px]"
-                    >
-                      <Send className="w-3.5 h-3.5" />
-                      <span>{t('መረጃ ላክ', 'Send Email')}</span>
-                    </button>
+                    <div className="flex flex-wrap gap-1.5">
+                      {assignedCourses.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setSelectiveScheduleTeacher(teacherName)}
+                          className="inline-flex items-center justify-center gap-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold py-2 px-3 rounded-xl cursor-pointer min-h-[38px]"
+                          title={t('የትምህርት ዘመንና ኮርስ መርጠው የምደባ ማሳወቂያ ይላኩ', 'Select academic year & course(s) to email instructor')}
+                        >
+                          <BookOpen className="w-3.5 h-3.5" />
+                          <span>{t('የምደባ ሰሌዳ ላክ', 'Send Schedule')}</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setEmailModalState({
+                            recipients: [{ name: teacherName, email: profile.email!.trim(), role: 'TEACHER' }]
+                          })
+                        }
+                        className="inline-flex items-center justify-center gap-1.5 bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold py-2 px-3 rounded-xl cursor-pointer min-h-[38px]"
+                      >
+                        <Send className="w-3.5 h-3.5" />
+                        <span>{t('መረጃ ላክ', 'Send Email')}</span>
+                      </button>
+                    </div>
                   ) : (
                     <button
                       type="button"
@@ -1027,12 +1052,33 @@ export const TeacherProfilesManager: React.FC<TeacherProfilesManagerProps> = ({
       )}
 
       {/* Email Modal */}
-      {emailModalRecipients && (
+      {emailModalState && (
         <SendEmailModal
-          recipients={emailModalRecipients}
+          recipients={emailModalState.recipients}
           senderName={senderName}
           senderRole={portalRole}
-          onClose={() => setEmailModalRecipients(null)}
+          initialSubject={emailModalState.initialSubject}
+          initialMessage={emailModalState.initialMessage}
+          onClose={() => setEmailModalState(null)}
+          showNotify={showNotify}
+        />
+      )}
+
+      {/* Selective Instructor Assignment Email Modal */}
+      {selectiveScheduleTeacher && (
+        <InstructorAssignmentEmailModal
+          teachers={teachers}
+          courses={courses}
+          teacherProfiles={teacherProfiles}
+          availableYears={availableYears}
+          currentYear={currentYear}
+          currentSemester={currentSemester}
+          initialTeacher={selectiveScheduleTeacher}
+          initialYearFilter={currentYear}
+          initialSemesterFilter="ALL"
+          senderName={senderName}
+          senderRole={portalRole}
+          onClose={() => setSelectiveScheduleTeacher(null)}
           showNotify={showNotify}
         />
       )}

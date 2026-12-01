@@ -229,6 +229,31 @@
         "updatedAtMs": { "type": "number", "description": "Last update epoch milliseconds" }
       },
       "required": ["id", "type", "category", "title", "amount", "date", "academicYear", "semester", "recordedBy", "recordedByRole", "createdAtIso", "createdAtMs", "updatedAtIso", "updatedAtMs"]
+    },
+    "SchoolAnnouncement": {
+      "title": "SchoolAnnouncement",
+      "description": "Official school announcements for students (registration period, tuition payment period, class start date, and general notices)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Unique announcement document ID", "maxLength": 128 },
+        "category": { "type": "string", "description": "Announcement category", "enum": ["REGISTRATION", "TUITION_PAYMENT", "CLASS_START", "GENERAL"] },
+        "targetProgram": { "type": "string", "description": "Target student program", "enum": ["ALL", "Degree", "Diploma"] },
+        "academicYear": { "type": "string", "description": "Ethiopian academic year", "maxLength": 16 },
+        "semester": { "type": "string", "description": "Academic semester", "maxLength": 8 },
+        "title": { "type": "string", "description": "Announcement headline", "maxLength": 200 },
+        "message": { "type": "string", "description": "Announcement body details", "maxLength": 2000 },
+        "dateRangeLabel": { "type": "string", "description": "Registration, payment, or class start date/period label", "maxLength": 160 },
+        "pinned": { "type": "boolean", "description": "Whether announcement is pinned to the top of student portal" },
+        "active": { "type": "boolean", "description": "Whether announcement is currently visible to students" },
+        "emailBroadcastCount": { "type": "number", "description": "Number of students emailed for this notice" },
+        "publishedBy": { "type": "string", "description": "Publishing Admin or Dean display name", "maxLength": 120 },
+        "publishedByRole": { "type": "string", "description": "Publisher role", "enum": ["ADMIN", "DEAN"] },
+        "createdAtIso": { "type": "string", "description": "Creation ISO timestamp", "maxLength": 64 },
+        "createdAtMs": { "type": "number", "description": "Creation epoch milliseconds" },
+        "updatedAtIso": { "type": "string", "description": "Last update ISO timestamp", "maxLength": 64 },
+        "updatedAtMs": { "type": "number", "description": "Last update epoch milliseconds" }
+      },
+      "required": ["id", "category", "targetProgram", "academicYear", "semester", "title", "message", "pinned", "active", "publishedBy", "publishedByRole", "createdAtIso", "createdAtMs", "updatedAtIso", "updatedAtMs"]
     }
   },
   "firestore": {
@@ -291,6 +316,10 @@
     "/financial_ledger/{entryId}": {
       "schema": "FinancialLedgerEntry",
       "description": "Income and expense ledger entries managed by Admin and Dean"
+    },
+    "/school_announcements/{announcementId}": {
+      "schema": "SchoolAnnouncement",
+      "description": "Official student notices for registration period, tuition payment dates, class start dates, and general notices"
     }
   }
 }

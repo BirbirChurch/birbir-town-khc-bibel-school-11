@@ -19,9 +19,17 @@ import {
   UserX,
   CheckSquare,
   Square,
-  Trash
+  Trash,
+  Mail,
+  Send
 } from 'lucide-react';
-import { Course, ProgramType } from '../types.ts';
+import { Course, ProgramType, TeacherProfile } from '../types.ts';
+import { SchoolEmailRecipient, sendSchoolEmailNotification } from '../utils/clientContext.ts';
+import { InstructorAssignmentEmailModal } from './InstructorAssignmentEmailModal.tsx';
+import {
+  buildTeacherScheduleSummaryEmail,
+  findTeacherEmail
+} from '../utils/teacherAssignmentEmail.ts';
 import {
   useLanguage,
   formatProgram,
@@ -47,6 +55,9 @@ interface TeacherAllocationManagerProps {
   currentSemester?: string;
   availableYears?: string[];
   allowEditDelete?: boolean;
+  teacherProfiles?: TeacherProfile[];
+  senderName?: string;
+  senderRole?: 'ADMIN' | 'DEAN' | 'REGISTRAR';
 }
 
 export const TeacherAllocationManager: React.FC<TeacherAllocationManagerProps> = ({
@@ -63,7 +74,10 @@ export const TeacherAllocationManager: React.FC<TeacherAllocationManagerProps> =
   currentYear = '2019',
   currentSemester = '1',
   availableYears = ['2018', '2019', '2020', '2021', '2022', '2023', '2024', '2025'],
-  allowEditDelete = true
+  allowEditDelete = true,
+  teacherProfiles = [],
+  senderName = 'Academic Office',
+  senderRole = 'ADMIN'
 }) => {
   const { lang, t } = useLanguage();
   const [viewMode, setViewMode] = useState<'courses' | 'teachers' | 'unassigned'>('courses');
@@ -77,8 +91,93 @@ export const TeacherAllocationManager: React.FC<TeacherAllocationManagerProps> =
   const [selectedCourseIds, setSelectedCourseIds] = useState<string[]>([]);
   const [batchTeacherSelection, setBatchTeacherSelection] = useState<string>('');
 
+  // Course & schedule email notification state
+  const [autoNotifyOnAssign, setAutoNotifyOnAssign] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('bk_auto_notify_teacher_assign');
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
+    }
+  });
+  const [isBatchNotifying, setIsBatchNotifying] = useState<boolean>(false);
+  const [selectiveEmailState, setSelectiveEmailState] = useState<{
+    initialTeacher?: string;
+    initialCourseId?: string;
+    initialYearFilter?: string;
+    initialSemesterFilter?: string;
+  } | null>(null);
+
+  const toggleAutoNotifyOnAssign = () => {
+    setAutoNotifyOnAssign((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('bk_auto_notify_teacher_assign', String(next));
+      } catch (_) {}
+      return next;
+    });
+  };
+
+  const dispatchAutoAssignmentEmail = async (teacherName: string, assignedCourses: Course[]) => {
+    if (!autoNotifyOnAssign || !teacherName || teacherName.includes('—') || assignedCourses.length === 0) return;
+    const email = findTeacherEmail(teacherName, teacherProfiles);
+    if (!email) {
+      showNotify(
+        t(
+          `ማሳሰቢያ፦ ለ"${teacherName}" ኢሜይል በ«የመምህራን ፕሮፋይል» ውስጥ ስላልተመዘገበ የምደባ ኢሜይል አልተላከም።`,
+          `Note: No email attached for "${teacherName}" in Teacher Profiles yet, so schedule email was skipped.`
+        ),
+        'warning'
+      );
+      return;
+    }
+    const { subject, message } = buildTeacherScheduleSummaryEmail({
+      teacherName,
+      courses: assignedCourses,
+      fallbackYear: currentYear,
+      fallbackSemester: currentSemester,
+      lang
+    });
+    const resp = await sendSchoolEmailNotification({
+      recipients: [{ name: teacherName, email, role: 'TEACHER' }],
+      subject,
+      message,
+      senderName,
+      senderRole
+    });
+    if (resp.ok && resp.sentCount > 0) {
+      showNotify(
+        t(
+          `✉️ ለመምህር "${teacherName}" (${email}) የትምህርት ዓይነት፣ መርሐ ግብር እና የቀን ማሳወቂያ በኢሜይል ተልኳል!`,
+          `✉️ Course, program & schedule notice emailed to ${teacherName} (${email})!`
+        ),
+        'success'
+      );
+    } else if (resp.status === 'PENDING_CONFIG') {
+      showNotify(
+        t(
+          `የሰርቨር ኢሜይል አልተዋቀረም፤ ለ"${teacherName}" በኢሜይል መተግበሪያ ለመላክ የ✉️ ቁልፍን ይጫኑ።`,
+          `Server SMTP not configured; click the ✉️ icon to notify ${teacherName} via your Mail App.`
+        ),
+        'info'
+      );
+    } else {
+      showNotify(
+        t(
+          `ለ"${teacherName}" የምደባ ኢሜይል መላክ አልተቻለም፦ ${resp.error || 'Delivery failed'}`,
+          `Could not auto-email ${teacherName}: ${resp.error || 'Delivery failed'}`
+        ),
+        'warning'
+      );
+    }
+  };
+
   const handleTeacherSelectChange = (courseId: string, newTeacher: string) => {
     onUpdateCourseTeacher(courseId, newTeacher);
+    const course = courses.find((c) => c.id === courseId);
+    if (course && newTeacher && !newTeacher.includes('—')) {
+      void dispatchAutoAssignmentEmail(newTeacher, [{ ...course, teacher: newTeacher }]);
+    }
   };
 
   // Normalized list of teachers ensuring unassigned option is available
@@ -255,8 +354,123 @@ export const TeacherAllocationManager: React.FC<TeacherAllocationManagerProps> =
       ),
       'success'
     );
+    const assignedCourses = courses
+      .filter((c) => selectedCourseIds.includes(c.id))
+      .map((c) => ({ ...c, teacher: batchTeacherSelection }));
+    if (batchTeacherSelection && !batchTeacherSelection.includes('—')) {
+      void dispatchAutoAssignmentEmail(batchTeacherSelection, assignedCourses);
+    }
     setSelectedCourseIds([]);
     setBatchTeacherSelection('');
+  };
+
+  const handleOpenCourseAssignmentEmail = (course: Course) => {
+    const tName = (course.teacher || '').trim();
+    if (!tName || tName.includes('—')) {
+      showNotify(t('መጀመሪያ ለዚህ ኮርስ መምህር ይመድቡ!', 'Assign an instructor to this course first!'), 'warning');
+      return;
+    }
+    setSelectiveEmailState({
+      initialTeacher: tName,
+      initialCourseId: course.id,
+      initialYearFilter: course.academicYear || yearFilter,
+      initialSemesterFilter: course.semester || semesterFilter
+    });
+  };
+
+  const handleOpenInstructorScheduleEmail = (teacherName: string, assignedList: Course[]) => {
+    if (assignedList.length === 0) {
+      showNotify(t('ለዚህ መምህር የተመደበ ኮርስ የለም!', 'This instructor has no assigned courses in the current filter!'), 'warning');
+      return;
+    }
+    setSelectiveEmailState({
+      initialTeacher: teacherName,
+      initialYearFilter: yearFilter,
+      initialSemesterFilter: semesterFilter
+    });
+  };
+
+  const handleNotifyAllAssignedInstructors = async () => {
+    const targets: Array<{ teacherName: string; email: string; courses: Course[] }> = [];
+    const missingEmails: string[] = [];
+
+    teachersWithCourseCounts.forEach((entry, teacherName) => {
+      if (entry.courses.length === 0) return;
+      const email = findTeacherEmail(teacherName, teacherProfiles);
+      if (email) {
+        targets.push({ teacherName, email, courses: entry.courses });
+      } else {
+        missingEmails.push(teacherName);
+      }
+    });
+
+    if (targets.length === 0) {
+      showNotify(
+        t(
+          'ኢሜይል ያላቸውና ኮርስ የተመደበላቸው መምህራን አልተገኙም፤ በ«የመምህራን ፕሮፋይል» ኢሜይል ያስገቡ።',
+          'No instructors with both assigned courses and an email address were found. Add emails in Teacher Profiles.'
+        ),
+        'warning'
+      );
+      return;
+    }
+
+    setIsBatchNotifying(true);
+    let sentTotal = 0;
+    let pendingConfig = false;
+    let failedTotal = 0;
+    try {
+      for (const item of targets) {
+        const { subject, message } = buildTeacherScheduleSummaryEmail({
+          teacherName: item.teacherName,
+          courses: item.courses,
+          fallbackYear: currentYear,
+          fallbackSemester: currentSemester,
+          lang
+        });
+        const resp = await sendSchoolEmailNotification({
+          recipients: [{ name: item.teacherName, email: item.email, role: 'TEACHER' }],
+          subject,
+          message,
+          senderName,
+          senderRole
+        });
+        if (resp.ok && resp.sentCount > 0) {
+          sentTotal += 1;
+        } else if (resp.status === 'PENDING_CONFIG') {
+          pendingConfig = true;
+          break;
+        } else {
+          failedTotal += 1;
+        }
+      }
+
+      if (pendingConfig) {
+        showNotify(
+          t(
+            'የሰርቨር ኢሜይል መላኪያ አልተዋቀረም፤ በየመምህሩ/በየኮርሱ ያለውን የ✉️ ቁልፍ በመጫን በኢሜይል መተግበሪያ መላክ ይችላሉ።',
+            'Server email is not configured; click the ✉️ icon on any course or instructor card to open in your Mail App.'
+          ),
+          'warning'
+        );
+      } else if (sentTotal > 0) {
+        const missingNote =
+          missingEmails.length > 0
+            ? t(` (${missingEmails.length} መምህራን ኢሜይል ስለሌላቸው ታልፈዋል)`, ` (${missingEmails.length} skipped — no email)`)
+            : '';
+        showNotify(
+          t(
+            `✉️ የትምህርት ዓይነት፣ መርሐ ግብር እና የቀን ማሳወቂያ ለ${sentTotal} መምህራን በስኬት ተልኳል!${missingNote}`,
+            `✉️ Course, program & schedule notice emailed to ${sentTotal} instructor(s)!${missingNote}`
+          ),
+          failedTotal > 0 ? 'warning' : 'success'
+        );
+      } else {
+        showNotify(t('ማሳወቂያ መላክ አልተቻለም።', 'Failed to deliver instructor schedule emails.'), 'error');
+      }
+    } finally {
+      setIsBatchNotifying(false);
+    }
   };
 
   const handleClearSemesterCourses = (semToClear: string) => {
@@ -322,6 +536,36 @@ export const TeacherAllocationManager: React.FC<TeacherAllocationManagerProps> =
           </div>
 
           <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto">
+            <button
+              type="button"
+              onClick={() =>
+                setSelectiveEmailState({
+                  initialYearFilter: yearFilter,
+                  initialSemesterFilter: semesterFilter
+                })
+              }
+              className="inline-flex items-center justify-center gap-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black px-3.5 py-2.5 min-h-[42px] rounded-xl shadow-md transition-all cursor-pointer flex-1 sm:flex-initial border border-indigo-400/40"
+              title={t('የትምህርት ዘመንና የትምህርት ዓይነት መርጠው ለመምህሩ በኢሜይል ይላኩ', 'Select academic year & specific course(s) to email an instructor')}
+            >
+              <Mail className="w-4 h-4 text-amber-300 shrink-0" />
+              <span>{t('ዘመንና ኮርስ መርጠው ይላኩ', 'Selective Email (Year & Course)')}</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={isBatchNotifying}
+              onClick={handleNotifyAllAssignedInstructors}
+              className="inline-flex items-center justify-center gap-1.5 bg-sky-500 hover:bg-sky-600 disabled:opacity-60 text-white text-xs font-black px-3.5 py-2.5 min-h-[42px] rounded-xl shadow-md transition-all cursor-pointer flex-1 sm:flex-initial"
+              title={t('ለተመደቡ መምህራን የትምህርት ዓይነቱን፣ መርሐ ግብሩን እና ቀኑን በኢሜይል ላክ', 'Email assigned course, program & schedule to all instructors')}
+            >
+              <Send className="w-4 h-4 shrink-0" />
+              <span>
+                {isBatchNotifying
+                  ? t('በመላክ ላይ...', 'Sending...')
+                  : t('ለመምህራን የቀንና መርሐ ግብር ኢሜይል ላክ', 'Email Schedule to Instructors')}
+              </span>
+            </button>
+
             {onOpenAddTeacher && (
               <button
                 type="button"
@@ -630,7 +874,25 @@ export const TeacherAllocationManager: React.FC<TeacherAllocationManagerProps> =
               </p>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={toggleAutoNotifyOnAssign}
+                className={`text-[11px] font-bold px-3 py-2 min-h-[38px] rounded-xl border transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
+                  autoNotifyOnAssign
+                    ? 'bg-sky-50 text-sky-900 border-sky-300'
+                    : 'bg-slate-50 text-slate-600 border-slate-200'
+                }`}
+                title={t('መምህር ሲመደብ በቀጥታ በኢሜይል የትምህርት ዓይነቱን፣ መርሐ ግብሩን እና ቀኑን ያሳውቅ', 'Automatically email course, program & schedule when assigning an instructor')}
+              >
+                <Mail className={`w-3.5 h-3.5 ${autoNotifyOnAssign ? 'text-sky-700' : 'text-slate-400'}`} />
+                <span>
+                  {autoNotifyOnAssign
+                    ? t('ሲመደቡ በቀጥታ በኢሜይል አሳውቅ ✓', 'Auto-Email on Assign ✓')
+                    : t('ራስ-ሰር ኢሜይል ጠፍቷል', 'Auto-Email Off')}
+                </span>
+              </button>
+
               <button
                 type="button"
                 onClick={handleSelectAllFiltered}
@@ -725,36 +987,48 @@ export const TeacherAllocationManager: React.FC<TeacherAllocationManagerProps> =
                       </select>
                     </div>
 
-                    {allowEditDelete && (
-                      <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
-                        {onDownloadCourseGrades && (
+                    <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                      {!isUnassigned && (
+                        <button
+                          type="button"
+                          onClick={() => handleOpenCourseAssignmentEmail(c)}
+                          className="px-3 py-2 min-h-[38px] rounded-xl text-xs font-bold text-sky-700 bg-sky-50 border border-sky-200 flex items-center gap-1 cursor-pointer"
+                        >
+                          <Mail className="w-3.5 h-3.5" />
+                          <span>{t('ለመምህር አሳውቅ', 'Notify')}</span>
+                        </button>
+                      )}
+                      {allowEditDelete && (
+                        <>
+                          {onDownloadCourseGrades && (
+                            <button
+                              type="button"
+                              onClick={() => onDownloadCourseGrades(c)}
+                              className="px-3 py-2 min-h-[38px] rounded-xl text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 flex items-center gap-1 cursor-pointer"
+                            >
+                              <Download className="w-3.5 h-3.5" />
+                              <span>CSV</span>
+                            </button>
+                          )}
                           <button
                             type="button"
-                            onClick={() => onDownloadCourseGrades(c)}
-                            className="px-3 py-2 min-h-[38px] rounded-xl text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 flex items-center gap-1 cursor-pointer"
+                            onClick={() => onOpenEditCourse(c)}
+                            className="px-3 py-2 min-h-[38px] rounded-xl text-xs font-bold text-blue-700 bg-blue-50 border border-blue-200 flex items-center gap-1 cursor-pointer"
                           >
-                            <Download className="w-3.5 h-3.5" />
-                            <span>CSV</span>
+                            <Edit className="w-3.5 h-3.5" />
+                            <span>{t('አስተካክል', 'Edit')}</span>
                           </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => onOpenEditCourse(c)}
-                          className="px-3 py-2 min-h-[38px] rounded-xl text-xs font-bold text-blue-700 bg-blue-50 border border-blue-200 flex items-center gap-1 cursor-pointer"
-                        >
-                          <Edit className="w-3.5 h-3.5" />
-                          <span>{t('አስተካክል', 'Edit')}</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onDeleteCourse(c.id)}
-                          className="px-3 py-2 min-h-[38px] rounded-xl text-xs font-bold text-rose-700 bg-rose-50 border border-rose-200 flex items-center gap-1 cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                          <span>{t('ሰርዝ', 'Delete')}</span>
-                        </button>
-                      </div>
-                    )}
+                          <button
+                            type="button"
+                            onClick={() => onDeleteCourse(c.id)}
+                            className="px-3 py-2 min-h-[38px] rounded-xl text-xs font-bold text-rose-700 bg-rose-50 border border-rose-200 flex items-center gap-1 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>{t('ሰርዝ', 'Delete')}</span>
+                          </button>
+                        </>
+                      )}
+                    </div>
                   </div>
                 );
               })
@@ -783,7 +1057,7 @@ export const TeacherAllocationManager: React.FC<TeacherAllocationManagerProps> =
                   <th className="p-3 text-center">{t('ክሬዲት', 'Credits')}</th>
                   <th className="p-3 min-w-[220px]">{t('የተመደበ መምህር (መምህር ምረጥ)', 'Assigned Instructor')}</th>
                   <th className="p-3 text-center">{t('ሁኔታ', 'Status')}</th>
-                  {allowEditDelete && <th className="p-3 text-right">{t('ተግባር (Edit / Delete)', 'Actions')}</th>}
+                  <th className="p-3 text-right">{allowEditDelete ? t('ተግባር (Email / Edit / Delete)', 'Actions') : t('ማሳወቂያ', 'Notify')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -887,36 +1161,48 @@ export const TeacherAllocationManager: React.FC<TeacherAllocationManagerProps> =
                             </span>
                           )}
                         </td>
-                        {allowEditDelete && (
-                          <td className="p-3 text-right space-x-1 space-x-reverse whitespace-nowrap">
-                            {onDownloadCourseGrades && (
+                        <td className="p-3 text-right space-x-1 space-x-reverse whitespace-nowrap">
+                          {!isUnassigned && (
+                            <button
+                              type="button"
+                              onClick={() => handleOpenCourseAssignmentEmail(c)}
+                              className="p-1.5 rounded-lg text-sky-700 hover:text-sky-900 hover:bg-sky-50 transition-colors cursor-pointer"
+                              title={t('የትምህርቱን፣ መርሐ ግብሩን እና ቀኑን በኢሜይል ለመምህሩ ላክ', 'Email Course, Program & Schedule to Instructor')}
+                            >
+                              <Mail className="w-4 h-4 inline" />
+                            </button>
+                          )}
+                          {allowEditDelete && (
+                            <>
+                              {onDownloadCourseGrades && (
+                                <button
+                                  type="button"
+                                  onClick={() => onDownloadCourseGrades(c)}
+                                  className="p-1.5 rounded-lg text-emerald-700 hover:text-emerald-900 hover:bg-emerald-50 transition-colors cursor-pointer"
+                                  title={t('ውጤት አውርድ (CSV)', 'Download Grades (CSV)')}
+                                >
+                                  <Download className="w-4 h-4 inline" />
+                                </button>
+                              )}
                               <button
                                 type="button"
-                                onClick={() => onDownloadCourseGrades(c)}
-                                className="p-1.5 rounded-lg text-emerald-700 hover:text-emerald-900 hover:bg-emerald-50 transition-colors cursor-pointer"
-                                title={t('ውጤት አውርድ (CSV)', 'Download Grades (CSV)')}
+                                onClick={() => onOpenEditCourse(c)}
+                                className="p-1.5 rounded-lg text-blue-600 hover:text-blue-800 hover:bg-blue-50 transition-colors cursor-pointer"
+                                title={t('የኮርስ መረጃ አስተካክል (Edit)', 'Edit Course')}
                               >
-                                <Download className="w-4 h-4 inline" />
+                                <Edit className="w-4 h-4 inline" />
                               </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => onOpenEditCourse(c)}
-                              className="p-1.5 rounded-lg text-blue-600 hover:text-blue-800 hover:bg-blue-50 transition-colors cursor-pointer"
-                              title={t('የኮርስ መረጃ አስተካክል (Edit)', 'Edit Course')}
-                            >
-                              <Edit className="w-4 h-4 inline" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => onDeleteCourse(c.id)}
-                              className="p-1.5 rounded-lg text-rose-600 hover:text-rose-800 hover:bg-rose-50 transition-colors cursor-pointer"
-                              title={t('ኮርስ ሰርዝ (Delete)', 'Delete Course')}
-                            >
-                              <Trash2 className="w-4 h-4 inline" />
-                            </button>
-                          </td>
-                        )}
+                              <button
+                                type="button"
+                                onClick={() => onDeleteCourse(c.id)}
+                                className="p-1.5 rounded-lg text-rose-600 hover:text-rose-800 hover:bg-rose-50 transition-colors cursor-pointer"
+                                title={t('ኮርስ ሰርዝ (Delete)', 'Delete Course')}
+                              >
+                                <Trash2 className="w-4 h-4 inline" />
+                              </button>
+                            </>
+                          )}
+                        </td>
                       </tr>
                     );
                   })
@@ -990,18 +1276,39 @@ export const TeacherAllocationManager: React.FC<TeacherAllocationManagerProps> =
                             {t('ጠቅላላ ክሬዲት:', 'Total Credits:')}{' '}
                             <strong className="text-amber-800 font-mono">{totalCredits}</strong>
                           </p>
+                          <p className="text-[10px] mt-0.5 font-mono">
+                            {findTeacherEmail(teacher, teacherProfiles) ? (
+                              <span className="text-sky-700 font-semibold">✉️ {findTeacherEmail(teacher, teacherProfiles)}</span>
+                            ) : (
+                              <span className="text-slate-400">{t('ኢሜይል አልተመዘገበም', 'No email attached')}</span>
+                            )}
+                          </p>
                         </div>
                       </div>
 
-                      <span
-                        className={`px-2.5 py-1 rounded-full text-[10px] font-bold ${
-                          assignedList.length > 0
-                            ? 'bg-emerald-100 text-emerald-900 border border-emerald-300'
-                            : 'bg-amber-100 text-amber-900 border border-amber-300'
-                        }`}
-                      >
-                        {assignedList.length > 0 ? `${assignedList.length} ${t('ኮርሶች', 'Courses')}` : t('ምንም አልተመደበም', 'None Assigned')}
-                      </span>
+                      <div className="flex flex-col items-end gap-1.5">
+                        <span
+                          className={`px-2.5 py-1 rounded-full text-[10px] font-bold ${
+                            assignedList.length > 0
+                              ? 'bg-emerald-100 text-emerald-900 border border-emerald-300'
+                              : 'bg-amber-100 text-amber-900 border border-amber-300'
+                          }`}
+                        >
+                          {assignedList.length > 0 ? `${assignedList.length} ${t('ኮርሶች', 'Courses')}` : t('ምንም አልተመደበም', 'None Assigned')}
+                        </span>
+
+                        {assignedList.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => handleOpenInstructorScheduleEmail(teacher, assignedList)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-[10px] font-bold cursor-pointer shadow-2xs"
+                            title={t('የተመደቡ ኮርሶችን፣ መርሐ ግብርና ቀን በኢሜይል ላክ', 'Email assigned courses, program & schedule')}
+                          >
+                            <Send className="w-3 h-3" />
+                            <span>{t('የቀንና መርሐ ግብር ላክ', 'Email Schedule')}</span>
+                          </button>
+                        )}
+                      </div>
                     </div>
 
                     {/* Assigned Courses Roster */}
@@ -1212,6 +1519,26 @@ export const TeacherAllocationManager: React.FC<TeacherAllocationManagerProps> =
             </div>
           )}
         </div>
+      )}
+
+      {/* Selective Instructor Assignment Email Modal (choose Academic Year, Semester & Course(s)) */}
+      {selectiveEmailState && (
+        <InstructorAssignmentEmailModal
+          teachers={teachers}
+          courses={courses}
+          teacherProfiles={teacherProfiles}
+          availableYears={availableYears}
+          currentYear={currentYear}
+          currentSemester={currentSemester}
+          initialTeacher={selectiveEmailState.initialTeacher}
+          initialCourseId={selectiveEmailState.initialCourseId}
+          initialYearFilter={selectiveEmailState.initialYearFilter}
+          initialSemesterFilter={selectiveEmailState.initialSemesterFilter}
+          senderName={senderName}
+          senderRole={senderRole}
+          onClose={() => setSelectiveEmailState(null)}
+          showNotify={showNotify}
+        />
       )}
     </div>
   );

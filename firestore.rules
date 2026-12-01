@@ -268,6 +268,37 @@ service cloud.firestore {
       allow delete: if isValidId(paymentId);
     }
 
+    function isValidSchoolAnnouncement(data, annId) {
+      return data is map
+        && data.keys().hasAll([
+          'id', 'category', 'targetProgram', 'academicYear', 'semester',
+          'title', 'message', 'pinned', 'active', 'publishedBy', 'publishedByRole',
+          'createdAtIso', 'createdAtMs', 'updatedAtIso', 'updatedAtMs'
+        ])
+        && data.keys().hasOnly([
+          'id', 'category', 'targetProgram', 'academicYear', 'semester',
+          'title', 'message', 'dateRangeLabel', 'pinned', 'active', 'emailBroadcastCount',
+          'publishedBy', 'publishedByRole', 'createdAtIso', 'createdAtMs', 'updatedAtIso', 'updatedAtMs'
+        ])
+        && data.id is string && data.id == annId && data.id.size() > 0 && data.id.size() <= 128
+        && data.category in ['REGISTRATION', 'TUITION_PAYMENT', 'CLASS_START', 'GENERAL']
+        && data.targetProgram in ['ALL', 'Degree', 'Diploma']
+        && data.academicYear is string && data.academicYear.size() > 0 && data.academicYear.size() <= 16
+        && data.semester is string && data.semester.size() > 0 && data.semester.size() <= 8
+        && data.title is string && data.title.size() > 0 && data.title.size() <= 200
+        && data.message is string && data.message.size() > 0 && data.message.size() <= 2000
+        && (!('dateRangeLabel' in data) || data.dateRangeLabel == null || (data.dateRangeLabel is string && data.dateRangeLabel.size() <= 160))
+        && data.pinned is bool
+        && data.active is bool
+        && (!('emailBroadcastCount' in data) || data.emailBroadcastCount == null || (data.emailBroadcastCount is number && data.emailBroadcastCount >= 0 && data.emailBroadcastCount <= 100000))
+        && data.publishedBy is string && data.publishedBy.size() <= 120
+        && data.publishedByRole in ['ADMIN', 'DEAN']
+        && data.createdAtIso is string && data.createdAtIso.size() <= 64
+        && data.createdAtMs is number && data.createdAtMs > 0
+        && data.updatedAtIso is string && data.updatedAtIso.size() <= 64
+        && data.updatedAtMs is number && data.updatedAtMs > 0;
+    }
+
     // School income & expense financial ledger (Admin & Dean)
     match /financial_ledger/{entryId} {
       allow list: if true;
@@ -280,6 +311,20 @@ service cloud.firestore {
         && incoming().createdAtMs == existing().createdAtMs
         && incoming().createdAtIso == existing().createdAtIso;
       allow delete: if isValidId(entryId);
+    }
+
+    // Official school announcements for students (registration, tuition payment, class start, general)
+    match /school_announcements/{announcementId} {
+      allow list: if true;
+      allow get: if isValidId(announcementId);
+      allow create: if isValidId(announcementId)
+        && isValidSchoolAnnouncement(incoming(), announcementId);
+      allow update: if isValidId(announcementId)
+        && isValidSchoolAnnouncement(incoming(), announcementId)
+        && incoming().id == existing().id
+        && incoming().createdAtMs == existing().createdAtMs
+        && incoming().createdAtIso == existing().createdAtIso;
+      allow delete: if isValidId(announcementId);
     }
 
     // System collections used by Birbir Town Bible School portal

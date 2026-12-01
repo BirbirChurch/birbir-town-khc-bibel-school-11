@@ -301,3 +301,28 @@ export interface FinancialLedgerEntry {
   updatedAtIso: string;
   updatedAtMs: number;
 }
+
+export type AnnouncementCategory = 'REGISTRATION' | 'TUITION_PAYMENT' | 'CLASS_START' | 'GENERAL';
+
+export type AnnouncementTargetProgram = 'ALL' | 'Degree' | 'Diploma';
+
+export interface SchoolAnnouncement {
+  id: string;
+  category: AnnouncementCategory;
+  targetProgram: AnnouncementTargetProgram;
+  academicYear: string;
+  semester: string;
+  title: string;
+  message: string;
+  dateRangeLabel?: string;
+  pinned: boolean;
+  active: boolean;
+  emailBroadcastCount?: number;
+  publishedBy: string;
+  publishedByRole: 'ADMIN' | 'DEAN';
+  createdAtIso: string;
+  createdAtMs: number;
+  updatedAtIso: string;
+  updatedAtMs: number;
+}
+

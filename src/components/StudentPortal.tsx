@@ -21,9 +21,13 @@ import {
   Users,
   X,
   Eye,
-  Wallet
+  Wallet,
+  Megaphone,
+  Pin,
+  ChevronDown,
+  ChevronUp
 } from 'lucide-react';
-import { Course, getDefaultSemesterFee, GradeBreakdown, OfficialSignaturesConfig, SemesterReleaseConfig, Student, StudentFeePayment } from '../types.ts';
+import { AnnouncementCategory, Course, getDefaultSemesterFee, GradeBreakdown, OfficialSignaturesConfig, SchoolAnnouncement, SemesterReleaseConfig, Student, StudentFeePayment } from '../types.ts';
 import { makeStudentFeePaymentId } from '../services/firebaseSync.ts';
 import {
   calculateStudentGPA,
@@ -69,6 +73,7 @@ interface StudentPortalProps {
   officialConfig?: OfficialSignaturesConfig;
   churchLogo?: string;
   feePayments?: StudentFeePayment[];
+  announcements?: SchoolAnnouncement[];
   onOpenTranscript: (year?: string, sem?: string) => void;
 }
 
@@ -93,6 +98,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   officialConfig,
   churchLogo,
   feePayments = [],
+  announcements = [],
   onOpenTranscript
 }) => {
   const { lang, t } = useLanguage();
@@ -100,6 +106,16 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   const [adminProgramFilter, setAdminProgramFilter] = useState<'ALL' | 'Diploma' | 'Degree'>('ALL');
   const [adminSearchTerm, setAdminSearchTerm] = useState('');
   const [showAdminDirectory, setShowAdminDirectory] = useState(false);
+  const [showAllNotices, setShowAllNotices] = useState(true);
+
+  const visibleAnnouncements = useMemo(() => {
+    return announcements
+      .filter((a) => a.active && (a.targetProgram === 'ALL' || a.targetProgram === student.program))
+      .sort((a, b) => {
+        if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
+        return (b.updatedAtMs || b.createdAtMs || 0) - (a.updatedAtMs || a.createdAtMs || 0);
+      });
+  }, [announcements, student.program]);
 
   // Close graduation transcript preview when switching students
   useEffect(() => {
@@ -847,6 +863,126 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Official School Notice Board (Registration Period, Tuition Payment Period, Class Start, General) */}
+      {visibleAnnouncements.length > 0 && (
+        <div className="bg-white rounded-3xl border border-amber-200/90 shadow-sm overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setShowAllNotices((prev) => !prev)}
+            className="w-full px-4 py-3 bg-gradient-to-r from-amber-50 via-white to-emerald-50/70 border-b border-amber-200/70 flex items-center justify-between gap-2 text-left cursor-pointer"
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="p-2 rounded-xl bg-amber-500 text-slate-950 shrink-0 shadow-2xs">
+                <Megaphone className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-xs sm:text-sm font-black text-slate-900 flex items-center gap-2">
+                  <span className="truncate">{t('የትምህርት ቤቱ ይፋዊ ማሳወቂያዎች', 'Official School Notices & Schedule')}</span>
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-500 text-slate-950 shrink-0">
+                    {visibleAnnouncements.length}
+                  </span>
+                </h3>
+                <p className="text-[11px] text-slate-500 truncate">
+                  {t('የመመዘገቢያ ወቅት፣ የክፍያ ጊዜ፣ ትምህርት የሚጀመርበት ጊዜ እና ልዩ መልዕክቶች', 'Registration dates, tuition deadlines, class start schedule & updates')}
+                </p>
+              </div>
+            </div>
+            <span className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-600 shrink-0">
+              <span>{showAllNotices ? t('ደብቅ', 'Hide') : t('ክፈት', 'Show')}</span>
+              {showAllNotices ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+            </span>
+          </button>
+
+          {showAllNotices && (
+            <div className="p-3.5 sm:p-4 grid grid-cols-1 md:grid-cols-2 gap-3">
+              {visibleAnnouncements.map((ann) => {
+                const catStyleMap: Record<AnnouncementCategory, { badge: string; am: string; en: string; cardBorder: string }> = {
+                  REGISTRATION: {
+                    badge: 'bg-indigo-100 text-indigo-900 border-indigo-200',
+                    am: 'የመመዘገቢያ ወቅት',
+                    en: 'Registration Period',
+                    cardBorder: 'border-indigo-200/80 bg-indigo-50/30'
+                  },
+                  TUITION_PAYMENT: {
+                    badge: 'bg-emerald-100 text-emerald-900 border-emerald-200',
+                    am: 'የክፍያ ጊዜ',
+                    en: 'Tuition Payment Period',
+                    cardBorder: 'border-emerald-200/80 bg-emerald-50/30'
+                  },
+                  CLASS_START: {
+                    badge: 'bg-amber-100 text-amber-950 border-amber-300',
+                    am: 'ትምህርት የሚጀመርበት ጊዜ',
+                    en: 'Classes Start Date',
+                    cardBorder: 'border-amber-200/90 bg-amber-50/40'
+                  },
+                  GENERAL: {
+                    badge: 'bg-sky-100 text-sky-900 border-sky-200',
+                    am: 'ልዩ ማሳወቂያ',
+                    en: 'General Notice',
+                    cardBorder: 'border-sky-200/80 bg-sky-50/30'
+                  }
+                };
+                const catMeta = catStyleMap[ann.category] || catStyleMap.GENERAL;
+
+                return (
+                  <div
+                    key={ann.id}
+                    className={`rounded-2xl border p-3.5 space-y-2 ${catMeta.cardBorder}`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-black border ${catMeta.badge}`}>
+                          {lang === 'en' ? catMeta.en : catMeta.am}
+                        </span>
+                        {ann.pinned && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500 text-slate-950">
+                            <Pin className="w-2.5 h-2.5" />
+                            <span>{t('ዋና', 'Pinned')}</span>
+                          </span>
+                        )}
+                      </div>
+                      <span className="text-[10px] font-bold text-slate-500 font-mono">
+                        {ann.academicYear ? formatCalendarYear(ann.academicYear, lang) : ''}
+                        {ann.semester ? ` · ${formatSemester(ann.semester, lang)}` : ''}
+                      </span>
+                    </div>
+
+                    <h4 className="text-xs sm:text-sm font-black text-slate-900 leading-snug">
+                      {ann.title}
+                    </h4>
+
+                    {ann.dateRangeLabel && (
+                      <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-white border border-slate-200 text-[11px] font-bold text-slate-800">
+                        <Calendar className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                        <span>{ann.dateRangeLabel}</span>
+                      </div>
+                    )}
+
+                    <p className="text-xs text-slate-700 whitespace-pre-line leading-relaxed">
+                      {ann.message}
+                    </p>
+
+                    <div className="pt-1 border-t border-slate-200/60 flex items-center justify-between text-[10px] text-slate-500">
+                      <span>
+                        {t('ለ:', 'For:')}{' '}
+                        <strong>
+                          {ann.targetProgram === 'ALL'
+                            ? t('ሁሉም ተማሪዎች', 'All Students')
+                            : formatProgram(ann.targetProgram, lang)}
+                        </strong>
+                      </span>
+                      <span>
+                        {ann.publishedBy || t('ጽሕፈት ቤት', 'School Office')}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Admin Status Banner when a student's release is currently held from the student's own account */}
       {isAdminViewer && (!isStudentReleased || !isCurrentTabReleased || !isPdfPrintAllowed) && (

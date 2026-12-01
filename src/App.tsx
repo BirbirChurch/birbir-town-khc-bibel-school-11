@@ -34,7 +34,7 @@ import {
   generateStudentPasskey
 } from './data/initialData.ts';
 import { sortStudentsByAmharicName } from './utils/amharicSort.ts';
-import { ActiveSessionRecord, Course, CurrentUser, FailedLoginAlert, FailedLoginReason, BlockedBrowserRecord, FinancialLedgerEntry, GradeBreakdown, OfficialSignaturesConfig, SemesterReleaseConfig, Student, StudentFeePayment, SystemNotification, TeacherProfile, UserRole } from './types.ts';
+import { ActiveSessionRecord, Course, CurrentUser, FailedLoginAlert, FailedLoginReason, BlockedBrowserRecord, FinancialLedgerEntry, GradeBreakdown, OfficialSignaturesConfig, SchoolAnnouncement, SemesterReleaseConfig, Student, StudentFeePayment, SystemNotification, TeacherProfile, UserRole } from './types.ts';
 import { useLanguage, formatRole, formatCourseTitle, formatProgram } from './utils/i18n.tsx';
 import { Ban, Globe } from 'lucide-react';
 import { auth } from './firebase.ts';
@@ -49,11 +49,16 @@ import {
   sendAdminTestTelegram,
   parseUserAgentDetails,
   getTimezoneDetails,
+  sendSchoolEmailNotification,
   ClientContextInfo,
   EmailProviderStatus,
   SmsProviderStatus,
   TelegramProviderStatus
 } from './utils/clientContext.ts';
+import {
+  buildSingleCourseAssignmentEmail,
+  findTeacherEmail
+} from './utils/teacherAssignmentEmail.ts';
 
 import { generateInitialSampleGrades } from './utils/gradeCalculations.ts';
 import {
@@ -95,6 +100,9 @@ import {
   upsertFinancialLedgerEntryToFirestore,
   deleteFinancialLedgerEntryFromFirestore,
   subscribeToFinancialLedger,
+  upsertSchoolAnnouncementToFirestore,
+  deleteSchoolAnnouncementFromFirestore,
+  subscribeToSchoolAnnouncements,
   FirebaseConnectionReport
 } from './services/firebaseSync.ts';
 
@@ -515,6 +523,16 @@ export default function App() {
   const [ledgerEntries, setLedgerEntries] = useState<FinancialLedgerEntry[]>(() => {
     try {
       const stored = localStorage.getItem('bk_financial_ledger');
+      return stored ? JSON.parse(stored) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  // Official Student Announcements (Registration, Tuition Payment, Class Start, General)
+  const [announcements, setAnnouncements] = useState<SchoolAnnouncement[]>(() => {
+    try {
+      const stored = localStorage.getItem('bk_school_announcements');
       return stored ? JSON.parse(stored) : [];
     } catch {
       return [];
@@ -1858,6 +1876,15 @@ export default function App() {
           } catch (_) {}
         })
       );
+
+      unsubs.push(
+        subscribeToSchoolAnnouncements((remoteAnnouncements) => {
+          setAnnouncements(remoteAnnouncements);
+          try {
+            localStorage.setItem('bk_school_announcements', JSON.stringify(remoteAnnouncements));
+          } catch (_) {}
+        })
+      );
     }
 
     return () => {
@@ -2380,6 +2407,50 @@ export default function App() {
     }
   };
 
+  // Save or update official school announcement
+  const handleSaveAnnouncement = async (ann: SchoolAnnouncement) => {
+    setAnnouncements((prev) => {
+      const idx = prev.findIndex((item) => item.id === ann.id);
+      const next = idx >= 0 ? prev.map((item, i) => (i === idx ? ann : item)) : [ann, ...prev];
+      try {
+        localStorage.setItem('bk_school_announcements', JSON.stringify(next));
+      } catch (_) {}
+      return next;
+    });
+    const res = await upsertSchoolAnnouncementToFirestore(ann);
+    if (res.success) {
+      showNotification(
+        t(`ማሳወቂያው ("${ann.title}") በስኬት ተለጥፏል!`, `Announcement "${ann.title}" saved and published!`),
+        'success'
+      );
+    } else {
+      showNotification(
+        t(`ማሳወቂያው በአካባቢ ተቀምጧል (Cloud note: ${res.error || 'offline'})`, `Announcement saved locally (Cloud note: ${res.error || 'offline'})`),
+        'warning'
+      );
+    }
+  };
+
+  // Delete official school announcement
+  const handleDeleteAnnouncement = async (id: string) => {
+    setAnnouncements((prev) => {
+      const next = prev.filter((item) => item.id !== id);
+      try {
+        localStorage.setItem('bk_school_announcements', JSON.stringify(next));
+      } catch (_) {}
+      return next;
+    });
+    const res = await deleteSchoolAnnouncementFromFirestore(id);
+    if (res.success) {
+      showNotification(t('ማሳወቂያው ተሰርዟል።', 'Announcement deleted.'), 'info');
+    } else {
+      showNotification(
+        t(`ማሳወቂያው በአካባቢ ተሰርዟል (Cloud note: ${res.error || 'offline'})`, `Announcement removed locally (Cloud note: ${res.error || 'offline'})`),
+        'warning'
+      );
+    }
+  };
+
   // Delete teacher
   const handleDeleteTeacher = (teacherName: string) => {
     const isAssigned = courses.some((c) => c.teacher === teacherName);
@@ -2505,18 +2576,20 @@ export default function App() {
   };
 
   // Course save (add or edit)
-  const handleSaveCourse = (courseData: Omit<Course, 'id'> & { id?: string }) => {
+  const handleSaveCourse = (courseData: Omit<Course, 'id'> & { id?: string }, notifyInstructor = false) => {
     let updated: Course[];
+    let savedCourse: Course;
     if (courseData.id) {
-      updated = courses.map((c) => (c.id === courseData.id ? { ...c, ...courseData, id: c.id } : c));
+      savedCourse = { ...(courses.find((c) => c.id === courseData.id) || {}), ...courseData, id: courseData.id } as Course;
+      updated = courses.map((c) => (c.id === courseData.id ? savedCourse : c));
       setCourses(updated);
       showNotification(t('የኮርሱ መረጃ በስኬት ተስተካክሏል!', 'Course updated successfully!'), 'success');
     } else {
-      const newCourse: Course = {
+      savedCourse = {
         ...courseData,
         id: `c_${Date.now()}`
       };
-      updated = [...courses, newCourse];
+      updated = [...courses, savedCourse];
       setCourses(updated);
       showNotification(t('አዲስ የትምህርት ዓይነት በስኬት ተጨምሯል!', 'New course added successfully!'), 'success');
     }
@@ -2526,6 +2599,60 @@ export default function App() {
     } catch (_) {}
     syncCoursesToFirestore(updated);
     setCourseModalData({ isOpen: false, course: null });
+
+    if (notifyInstructor && savedCourse.teacher && !savedCourse.teacher.includes('—')) {
+      const email = findTeacherEmail(savedCourse.teacher, teacherProfiles);
+      if (!email) {
+        showNotification(
+          t(
+            `ማሳሰቢያ፦ ለ"${savedCourse.teacher}" ኢሜይል በ«የመምህራን ፕሮፋይል» ውስጥ ስላልተመዘገበ የምደባ ኢሜይል አልተላከም።`,
+            `Note: No email attached for "${savedCourse.teacher}" in Teacher Profiles yet.`
+          ),
+          'warning'
+        );
+      } else {
+        const { subject, message } = buildSingleCourseAssignmentEmail({
+          teacherName: savedCourse.teacher,
+          course: savedCourse,
+          fallbackYear: currentYear,
+          fallbackSemester: currentSemester,
+          lang
+        });
+        void sendSchoolEmailNotification({
+          recipients: [{ name: savedCourse.teacher, email, role: 'TEACHER' }],
+          subject,
+          message,
+          senderName: currentUser?.name || 'Academic Office',
+          senderRole: currentUser?.role || 'ADMIN'
+        }).then((resp) => {
+          if (resp.ok && resp.sentCount > 0) {
+            showNotification(
+              t(
+                `✉️ ለመምህር "${savedCourse.teacher}" (${email}) የትምህርት ዓይነት፣ መርሐ ግብር እና የቀን ማሳወቂያ ተልኳል!`,
+                `✉️ Course, program & schedule notice emailed to ${savedCourse.teacher} (${email})!`
+              ),
+              'success'
+            );
+          } else if (resp.status === 'PENDING_CONFIG') {
+            showNotification(
+              t(
+                'የሰርቨር ኢሜይል መላኪያ ገና አልተዋቀረም፤ ከኮርስ ዝርዝር ላይ የ✉️ ቁልፍን በመጫን በኢሜይል መተግበሪያ መላክ ይችላሉ።',
+                'Server SMTP is not configured; click the ✉️ icon on the course row to send via your Mail App.'
+              ),
+              'info'
+            );
+          } else {
+            showNotification(
+              t(
+                `የምደባ ኢሜይል መላክ አልተቻለም፦ ${resp.error || 'Delivery failed'}`,
+                `Could not deliver course assignment email: ${resp.error || 'Delivery failed'}`
+              ),
+              'warning'
+            );
+          }
+        });
+      }
+    }
   };
 
   const handleDeleteCourse = (courseId: string) => {
@@ -3117,6 +3244,9 @@ export default function App() {
                 onDeleteFeePayment={handleDeleteFeePayment}
                 onSaveLedgerEntry={handleSaveLedgerEntry}
                 onDeleteLedgerEntry={handleDeleteLedgerEntry}
+                announcements={announcements}
+                onSaveAnnouncement={handleSaveAnnouncement}
+                onDeleteAnnouncement={handleDeleteAnnouncement}
                 adminDisplayName={currentUser.name}
               />
             )}
@@ -3183,6 +3313,9 @@ export default function App() {
                 onDeleteFeePayment={handleDeleteFeePayment}
                 onSaveLedgerEntry={handleSaveLedgerEntry}
                 onDeleteLedgerEntry={handleDeleteLedgerEntry}
+                announcements={announcements}
+                onSaveAnnouncement={handleSaveAnnouncement}
+                onDeleteAnnouncement={handleDeleteAnnouncement}
                 deanDisplayName={currentUser.name}
               />
             )}
@@ -3276,6 +3409,7 @@ export default function App() {
                 officialConfig={officialConfig}
                 churchLogo={churchLogo}
                 feePayments={feePayments}
+                announcements={announcements}
                 onOpenTranscript={(year, sem) => {
                   setTranscriptYear(year || '');
                   setTranscriptSemester(sem || '');
@@ -3321,6 +3455,7 @@ export default function App() {
         <CourseModal
           course={courseModalData.course}
           teachers={teachers}
+          teacherProfiles={teacherProfiles}
           onClose={() => setCourseModalData({ isOpen: false, course: null })}
           onSave={handleSaveCourse}
         />

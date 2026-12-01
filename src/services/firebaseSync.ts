@@ -14,7 +14,7 @@ import {
   Unsubscribe
 } from 'firebase/firestore';
 import { db, firebaseConfig, auth } from '../firebase.ts';
-import { ActiveSessionRecord, BlockedBrowserRecord, Course, FailedLoginAlert, FinancialLedgerEntry, getDefaultSemesterFee, GradeBreakdown, OfficialSignaturesConfig, SemesterReleaseConfig, Student, StudentFeePayment, TeacherDocument, TeacherProfile } from '../types.ts';
+import { ActiveSessionRecord, BlockedBrowserRecord, Course, FailedLoginAlert, FinancialLedgerEntry, getDefaultSemesterFee, GradeBreakdown, OfficialSignaturesConfig, SchoolAnnouncement, SemesterReleaseConfig, Student, StudentFeePayment, TeacherDocument, TeacherProfile } from '../types.ts';
 
 // Startup Firestore connectivity probe
 async function testConnection() {
@@ -1450,6 +1450,102 @@ export function subscribeToFinancialLedger(
     return () => {};
   }
 }
+
+function sanitizeSchoolAnnouncementPayload(ann: SchoolAnnouncement): SchoolAnnouncement {
+  const safeId = String(ann.id || `ann_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`)
+    .replace(/[^a-zA-Z0-9_\-]/g, '_')
+    .slice(0, 128);
+  const now = Date.now();
+  const validCategories: SchoolAnnouncement['category'][] = [
+    'REGISTRATION',
+    'TUITION_PAYMENT',
+    'CLASS_START',
+    'GENERAL'
+  ];
+  const category = validCategories.includes(ann.category) ? ann.category : 'GENERAL';
+  const targetProgram: SchoolAnnouncement['targetProgram'] =
+    ann.targetProgram === 'Degree' || ann.targetProgram === 'Diploma' ? ann.targetProgram : 'ALL';
+  const createdMs = Number.isFinite(ann.createdAtMs) && ann.createdAtMs > 0 ? ann.createdAtMs : now;
+
+  const out: SchoolAnnouncement = {
+    id: safeId,
+    category,
+    targetProgram,
+    academicYear: String(ann.academicYear || '2019').slice(0, 16),
+    semester: String(ann.semester || '1').slice(0, 8),
+    title: String(ann.title || 'School Announcement').trim().slice(0, 200) || 'School Announcement',
+    message: String(ann.message || 'Official School Notice').trim().slice(0, 2000) || 'Official School Notice',
+    pinned: Boolean(ann.pinned),
+    active: ann.active !== false,
+    publishedBy: String(ann.publishedBy || 'Administration').slice(0, 120),
+    publishedByRole: ann.publishedByRole === 'DEAN' ? 'DEAN' : 'ADMIN',
+    createdAtIso: String(ann.createdAtIso || new Date(createdMs).toISOString()).slice(0, 64),
+    createdAtMs: createdMs,
+    updatedAtIso: String(ann.updatedAtIso || new Date(now).toISOString()).slice(0, 64),
+    updatedAtMs: Number.isFinite(ann.updatedAtMs) && ann.updatedAtMs > 0 ? ann.updatedAtMs : now
+  };
+
+  if (ann.dateRangeLabel) {
+    out.dateRangeLabel = String(ann.dateRangeLabel).trim().slice(0, 160);
+  }
+  if (typeof ann.emailBroadcastCount === 'number' && Number.isFinite(ann.emailBroadcastCount) && ann.emailBroadcastCount >= 0) {
+    out.emailBroadcastCount = Math.min(100000, Math.round(ann.emailBroadcastCount));
+  }
+  return out;
+}
+
+export async function upsertSchoolAnnouncementToFirestore(ann: SchoolAnnouncement): Promise<{ success: boolean; error?: string }> {
+  const payload = sanitizeSchoolAnnouncementPayload(ann);
+  const path = `school_announcements/${payload.id}`;
+  try {
+    await setDoc(doc(db, 'school_announcements', payload.id), payload);
+    return { success: true };
+  } catch (e: any) {
+    handleFirestoreError(e, OperationType.WRITE, path);
+    return { success: false, error: e?.message || String(e) };
+  }
+}
+
+export async function deleteSchoolAnnouncementFromFirestore(announcementId: string): Promise<{ success: boolean; error?: string }> {
+  const safeId = announcementId.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 128);
+  const path = `school_announcements/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'school_announcements', safeId));
+    return { success: true };
+  } catch (e: any) {
+    handleFirestoreError(e, OperationType.DELETE, path);
+    return { success: false, error: e?.message || String(e) };
+  }
+}
+
+export function subscribeToSchoolAnnouncements(
+  onAnnouncementsChange: (items: SchoolAnnouncement[]) => void
+): () => void {
+  const path = 'school_announcements';
+  try {
+    const q = query(collection(db, path), orderBy('updatedAtMs', 'desc'), limit(200));
+    return onSnapshot(
+      q,
+      (snapshot) => {
+        const list: SchoolAnnouncement[] = [];
+        snapshot.forEach((docSnap) => {
+          const data = docSnap.data() as SchoolAnnouncement;
+          if (data && data.id && data.title) {
+            list.push(data);
+          }
+        });
+        onAnnouncementsChange(list);
+      },
+      (err) => {
+        handleFirestoreError(err, OperationType.LIST, path);
+      }
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+    return () => {};
+  }
+}
+
 
 
 

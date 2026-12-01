@@ -52,9 +52,10 @@ import {
   Clock,
   MessageSquare,
   Building2,
-  Wallet
+  Wallet,
+  Megaphone
 } from 'lucide-react';
-import { ActiveSessionRecord, GradingScaleItem, Student, Course, GradeBreakdown, OfficialSignaturesConfig, ProgramType, SemesterReleaseConfig, FailedLoginAlert, FailedLoginReason, BlockedBrowserRecord, TeacherProfile, StudentFeePayment, FinancialLedgerEntry } from '../types.ts';
+import { ActiveSessionRecord, GradingScaleItem, Student, Course, GradeBreakdown, OfficialSignaturesConfig, ProgramType, SchoolAnnouncement, SemesterReleaseConfig, FailedLoginAlert, FailedLoginReason, BlockedBrowserRecord, TeacherProfile, StudentFeePayment, FinancialLedgerEntry } from '../types.ts';
 import { EmailProviderStatus, SmsProviderStatus, TelegramProviderStatus, SchoolEmailRecipient } from '../utils/clientContext.ts';
 import { OFFICIAL_GRADING_SCALE, generateTeacherKey, DEFAULT_STUDENT_PASSKEYS, generateStudentPasskey } from '../data/initialData.ts';
 import { sortStudentsByAmharicName } from '../utils/amharicSort.ts';
@@ -79,6 +80,7 @@ import { SemesterReleaseControl } from './SemesterReleaseControl.tsx';
 import { TeacherProfilesManager } from './TeacherProfilesManager.tsx';
 import { SendEmailModal } from './SendEmailModal.tsx';
 import { FinanceManager } from './FinanceManager.tsx';
+import { StudentAnnouncementsManager } from './StudentAnnouncementsManager.tsx';
 import {
   useLanguage,
   formatProgram,
@@ -186,6 +188,9 @@ interface AdminPortalProps {
   onDeleteFeePayment?: (paymentId: string) => Promise<void> | void;
   onSaveLedgerEntry?: (entry: FinancialLedgerEntry) => Promise<void> | void;
   onDeleteLedgerEntry?: (entryId: string) => Promise<void> | void;
+  announcements?: SchoolAnnouncement[];
+  onSaveAnnouncement?: (ann: SchoolAnnouncement) => Promise<void> | void;
+  onDeleteAnnouncement?: (id: string) => Promise<void> | void;
   adminDisplayName?: string;
 }
 
@@ -279,10 +284,13 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   onDeleteFeePayment,
   onSaveLedgerEntry,
   onDeleteLedgerEntry,
+  announcements = [],
+  onSaveAnnouncement,
+  onDeleteAnnouncement,
   adminDisplayName = 'Super Admin'
 }) => {
   const { lang, t } = useLanguage();
-  const [adminTab, setAdminTab] = useState<'security' | 'academic_calendar' | 'teachers' | 'teacher_profiles' | 'courses' | 'students' | 'finance' | 'graduation' | 'analytics' | 'official_signatures'>('security');
+  const [adminTab, setAdminTab] = useState<'security' | 'academic_calendar' | 'teachers' | 'teacher_profiles' | 'courses' | 'students' | 'finance' | 'announcements' | 'graduation' | 'analytics' | 'official_signatures'>('security');
   const [emailModalRecipients, setEmailModalRecipients] = useState<SchoolEmailRecipient[] | null>(null);
   const [alertFilter, setAlertFilter] = useState<'all' | 'unread'>('all');
   const [sessionFilter, setSessionFilter] = useState<'online' | 'all'>('online');
@@ -1097,6 +1105,23 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
         >
           <Wallet className="w-4 h-4 text-emerald-700 shrink-0" />
           <span>{t('ክፍያ እና ገቢ/ወጪ', 'Fees & Ledger')}</span>
+        </button>
+
+        <button
+          onClick={() => setAdminTab('announcements')}
+          className={`py-2.5 px-3.5 sm:px-4 text-xs font-bold rounded-t-xl transition-all border-b-2 flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0 min-h-[44px] ${
+            adminTab === 'announcements'
+              ? 'border-amber-600 text-amber-900 bg-white shadow-xs'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
+          }`}
+        >
+          <Megaphone className="w-4 h-4 text-amber-600 shrink-0" />
+          <span>{t('የተማሪ ማሳወቂያዎች', 'Student Notices')}</span>
+          {announcements.filter((a) => a.active).length > 0 && (
+            <span className="bg-amber-500 text-slate-950 text-[10px] font-black px-1.5 py-0.5 rounded-full">
+              {announcements.filter((a) => a.active).length}
+            </span>
+          )}
         </button>
 
         <button
@@ -3479,6 +3504,9 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
           }}
           portalRole="ADMIN"
           senderName={adminDisplayName}
+          availableYears={availableYears}
+          currentYear={currentYear}
+          currentSemester={currentSemester}
           showNotify={showNotify || (() => {})}
         />
       )}
@@ -3513,6 +3541,9 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
             currentSemester={currentSemester}
             availableYears={availableYears}
             allowEditDelete={true}
+            teacherProfiles={teacherProfiles}
+            senderName={adminDisplayName}
+            senderRole="ADMIN"
           />
 
           {/* Integrated Course Grade Supervision with Excel Upload, Download & PDF */}
@@ -3752,6 +3783,15 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 >
                   <Send className="w-3.5 h-3.5 shrink-0" />
                   <span>{t('ለተማሪዎች መረጃ ላክ (Email)', 'Email Students')}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setAdminTab('announcements')}
+                  className="inline-flex items-center gap-1.5 bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs px-3 py-2 rounded-xl font-black shadow-sm transition-all cursor-pointer min-h-[38px]"
+                >
+                  <Megaphone className="w-3.5 h-3.5 shrink-0" />
+                  <span>{t('የምዝገባና ክፍያ ማሳወቂያ', 'Notices & Alerts')}</span>
                 </button>
 
                 <button
@@ -4343,6 +4383,22 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
           onDeleteLedgerEntry={onDeleteLedgerEntry || (() => {})}
           portalRole="ADMIN"
           recordedByName={adminDisplayName}
+          showNotify={showNotify || (() => {})}
+        />
+      )}
+
+      {/* TAB: Student Announcements & Email Broadcast Center */}
+      {adminTab === 'announcements' && (
+        <StudentAnnouncementsManager
+          students={students}
+          announcements={announcements}
+          currentYear={currentYear}
+          currentSemester={currentSemester}
+          availableYears={availableYears}
+          onSaveAnnouncement={onSaveAnnouncement || (() => {})}
+          onDeleteAnnouncement={onDeleteAnnouncement || (() => {})}
+          portalRole="ADMIN"
+          publisherName={adminDisplayName}
           showNotify={showNotify || (() => {})}
         />
       )}

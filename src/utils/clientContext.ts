@@ -460,3 +460,61 @@ export async function sendSchoolEmailNotification(payload: {
   }
 }
 
+export async function sendSchoolEmailInBatches(payload: {
+  recipients: SchoolEmailRecipient[];
+  subject: string;
+  message: string;
+  senderName?: string;
+  senderRole?: string;
+}): Promise<SchoolEmailDispatchResponse> {
+  const valid = payload.recipients.filter((r) => Boolean(r.email && r.email.trim()));
+  if (valid.length === 0) {
+    return {
+      ok: false,
+      status: 'FAILED',
+      sentCount: 0,
+      failedCount: 0,
+      error: 'No valid recipient email addresses'
+    };
+  }
+  if (valid.length <= 25) {
+    return sendSchoolEmailNotification({ ...payload, recipients: valid });
+  }
+
+  let totalSent = 0;
+  let totalFailed = 0;
+  let lastError: string | undefined;
+  let lastStatus: 'SENT' | 'PENDING_CONFIG' | 'FAILED' = 'SENT';
+  let lastProvider: string | undefined;
+
+  for (let i = 0; i < valid.length; i += 25) {
+    const chunk = valid.slice(i, i + 25);
+    const resp = await sendSchoolEmailNotification({
+      ...payload,
+      recipients: chunk
+    });
+    totalSent += resp.sentCount || 0;
+    totalFailed += resp.failedCount || 0;
+    if (resp.provider) lastProvider = resp.provider;
+    if (resp.status === 'PENDING_CONFIG') {
+      lastStatus = 'PENDING_CONFIG';
+      lastError = resp.error;
+      break;
+    }
+    if (!resp.ok && resp.error) {
+      lastError = resp.error;
+      if (totalSent === 0) lastStatus = 'FAILED';
+    }
+  }
+
+  return {
+    ok: totalSent > 0,
+    status: lastStatus === 'PENDING_CONFIG' ? 'PENDING_CONFIG' : totalSent > 0 ? 'SENT' : 'FAILED',
+    provider: lastProvider,
+    sentCount: totalSent,
+    failedCount: totalFailed,
+    error: lastError
+  };
+}
+
+

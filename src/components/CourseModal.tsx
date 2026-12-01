@@ -1,18 +1,21 @@
 import React, { useState } from 'react';
-import { BookOpen, X } from 'lucide-react';
-import { Course, ProgramType } from '../types.ts';
+import { BookOpen, Mail, X } from 'lucide-react';
+import { Course, ProgramType, TeacherProfile } from '../types.ts';
+import { findTeacherEmail } from '../utils/teacherAssignmentEmail.ts';
 import { useLanguage, formatProgram, formatSemester, formatTeacherDisplay } from '../utils/i18n.tsx';
 
 interface CourseModalProps {
   course: Course | null;
   teachers: string[];
+  teacherProfiles?: TeacherProfile[];
   onClose: () => void;
-  onSave: (courseData: Omit<Course, 'id'> & { id?: string }) => void;
+  onSave: (courseData: Omit<Course, 'id'> & { id?: string }, notifyInstructor?: boolean) => void;
 }
 
 export const CourseModal: React.FC<CourseModalProps> = ({
   course,
   teachers,
+  teacherProfiles = [],
   onClose,
   onSave
 }) => {
@@ -25,6 +28,9 @@ export const CourseModal: React.FC<CourseModalProps> = ({
   const [credits, setCredits] = useState<number>(course ? course.credits : 3);
   const [academicYear, setAcademicYear] = useState(course?.academicYear || '2019');
   const [semester, setSemester] = useState(course?.semester || '1');
+  const [notifyInstructor, setNotifyInstructor] = useState<boolean>(true);
+
+  const selectedTeacherEmail = findTeacherEmail(teacher, teacherProfiles);
 
   // Ensure 'አልተመደበም (—)' is in the list
   const normalizedTeachers = React.useMemo(() => {
@@ -40,19 +46,22 @@ export const CourseModal: React.FC<CourseModalProps> = ({
     e.preventDefault();
     if (!name.trim()) return;
 
-    onSave({
-      id: course ? course.id : undefined,
-      program,
-      name: name.trim(),
-      code: code.trim() || undefined,
-      teacher: teacher || 'አልተመደበም (—)',
-      schedule: schedule.trim() || 'አልተወሰነም',
-      credits: Number(credits) || 3,
-      academicYear: academicYear.trim() || undefined,
-      semester: semester || undefined,
-      assessmentConfig: course?.assessmentConfig,
-      remarks: course?.remarks
-    });
+    onSave(
+      {
+        id: course ? course.id : undefined,
+        program,
+        name: name.trim(),
+        code: code.trim() || undefined,
+        teacher: teacher || 'አልተመደበም (—)',
+        schedule: schedule.trim() || 'አልተወሰነም',
+        credits: Number(credits) || 3,
+        academicYear: academicYear.trim() || undefined,
+        semester: semester || undefined,
+        assessmentConfig: course?.assessmentConfig,
+        remarks: course?.remarks
+      },
+      notifyInstructor && Boolean(teacher && !teacher.includes('—'))
+    );
   };
 
   return (
@@ -171,6 +180,42 @@ export const CourseModal: React.FC<CourseModalProps> = ({
               </select>
             </div>
           </div>
+
+          {teacher && !teacher.includes('—') && (
+            <label
+              className={`flex items-start gap-2.5 p-3 rounded-2xl border cursor-pointer transition-colors ${
+                selectedTeacherEmail
+                  ? 'bg-sky-50 border-sky-200 text-sky-950'
+                  : 'bg-amber-50 border-amber-200 text-amber-950'
+              }`}
+            >
+              <input
+                type="checkbox"
+                checked={notifyInstructor}
+                onChange={(e) => setNotifyInstructor(e.target.checked)}
+                className="mt-0.5 rounded border-slate-300 text-sky-700 focus:ring-sky-600 cursor-pointer"
+              />
+              <div className="text-[11px] leading-snug space-y-0.5">
+                <div className="font-bold flex items-center gap-1.5">
+                  <Mail className="w-3.5 h-3.5 text-sky-700 shrink-0" />
+                  <span>
+                    {t(
+                      'ለመምህሩ የትምህርት ዓይነቱን፣ መርሐ ግብሩን እና ቀኑን በኢሜይል አሳውቅ',
+                      'Email course, program & schedule notice to instructor on save'
+                    )}
+                  </span>
+                </div>
+                <p className="opacity-80 font-mono text-[10px]">
+                  {selectedTeacherEmail
+                    ? `✉️ ${selectedTeacherEmail}`
+                    : t(
+                        'ኢሜይል በ«የመምህራን ፕሮፋይል» ውስጥ ገና አልተያያዘም',
+                        'No email attached yet in Teacher Profiles'
+                      )}
+                </p>
+              </div>
+            </label>
+          )}
 
           <div className="sticky bottom-0 bg-white/95 backdrop-blur-xs flex justify-end gap-2 pt-3 pb-1 border-t border-slate-100 shrink-0 z-10">
             <button
