@@ -51,9 +51,10 @@ import {
   Radio,
   Clock,
   MessageSquare,
-  Building2
+  Building2,
+  Wallet
 } from 'lucide-react';
-import { ActiveSessionRecord, GradingScaleItem, Student, Course, GradeBreakdown, OfficialSignaturesConfig, ProgramType, SemesterReleaseConfig, FailedLoginAlert, FailedLoginReason, BlockedBrowserRecord, TeacherProfile } from '../types.ts';
+import { ActiveSessionRecord, GradingScaleItem, Student, Course, GradeBreakdown, OfficialSignaturesConfig, ProgramType, SemesterReleaseConfig, FailedLoginAlert, FailedLoginReason, BlockedBrowserRecord, TeacherProfile, StudentFeePayment, FinancialLedgerEntry } from '../types.ts';
 import { EmailProviderStatus, SmsProviderStatus, TelegramProviderStatus, SchoolEmailRecipient } from '../utils/clientContext.ts';
 import { OFFICIAL_GRADING_SCALE, generateTeacherKey, DEFAULT_STUDENT_PASSKEYS, generateStudentPasskey } from '../data/initialData.ts';
 import { sortStudentsByAmharicName } from '../utils/amharicSort.ts';
@@ -77,6 +78,7 @@ import { TeacherAllocationManager } from './TeacherAllocationManager.tsx';
 import { SemesterReleaseControl } from './SemesterReleaseControl.tsx';
 import { TeacherProfilesManager } from './TeacherProfilesManager.tsx';
 import { SendEmailModal } from './SendEmailModal.tsx';
+import { FinanceManager } from './FinanceManager.tsx';
 import {
   useLanguage,
   formatProgram,
@@ -178,6 +180,12 @@ interface AdminPortalProps {
   onDeleteActiveSession?: (sessionId: string) => void;
   teacherProfiles?: TeacherProfile[];
   onSaveTeacherProfile?: (profile: TeacherProfile) => Promise<void> | void;
+  feePayments?: StudentFeePayment[];
+  ledgerEntries?: FinancialLedgerEntry[];
+  onSaveFeePayment?: (payment: StudentFeePayment) => Promise<void> | void;
+  onDeleteFeePayment?: (paymentId: string) => Promise<void> | void;
+  onSaveLedgerEntry?: (entry: FinancialLedgerEntry) => Promise<void> | void;
+  onDeleteLedgerEntry?: (entryId: string) => Promise<void> | void;
   adminDisplayName?: string;
 }
 
@@ -265,10 +273,16 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   onDeleteActiveSession,
   teacherProfiles = [],
   onSaveTeacherProfile,
+  feePayments = [],
+  ledgerEntries = [],
+  onSaveFeePayment,
+  onDeleteFeePayment,
+  onSaveLedgerEntry,
+  onDeleteLedgerEntry,
   adminDisplayName = 'Super Admin'
 }) => {
   const { lang, t } = useLanguage();
-  const [adminTab, setAdminTab] = useState<'security' | 'academic_calendar' | 'teachers' | 'teacher_profiles' | 'courses' | 'students' | 'graduation' | 'analytics' | 'official_signatures'>('security');
+  const [adminTab, setAdminTab] = useState<'security' | 'academic_calendar' | 'teachers' | 'teacher_profiles' | 'courses' | 'students' | 'finance' | 'graduation' | 'analytics' | 'official_signatures'>('security');
   const [emailModalRecipients, setEmailModalRecipients] = useState<SchoolEmailRecipient[] | null>(null);
   const [alertFilter, setAlertFilter] = useState<'all' | 'unread'>('all');
   const [sessionFilter, setSessionFilter] = useState<'online' | 'all'>('online');
@@ -1071,6 +1085,18 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
         >
           <Users className="w-4 h-4 text-emerald-700 shrink-0" />
           <span>{t('የተማሪዎች ማህደር', 'Student Registry')} ({students.length})</span>
+        </button>
+
+        <button
+          onClick={() => setAdminTab('finance')}
+          className={`py-2.5 px-3.5 sm:px-4 text-xs font-bold rounded-t-xl transition-all border-b-2 flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0 min-h-[44px] ${
+            adminTab === 'finance'
+              ? 'border-emerald-700 text-emerald-900 bg-white shadow-xs'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
+          }`}
+        >
+          <Wallet className="w-4 h-4 text-emerald-700 shrink-0" />
+          <span>{t('ክፍያ እና ገቢ/ወጪ', 'Fees & Ledger')}</span>
         </button>
 
         <button
@@ -4300,6 +4326,25 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {/* TAB: Student Tuition & Income/Expense Ledger */}
+      {adminTab === 'finance' && (
+        <FinanceManager
+          students={students}
+          currentYear={currentYear}
+          currentSemester={currentSemester}
+          availableYears={availableYears}
+          feePayments={feePayments}
+          ledgerEntries={ledgerEntries}
+          onSaveFeePayment={onSaveFeePayment || (() => {})}
+          onDeleteFeePayment={onDeleteFeePayment}
+          onSaveLedgerEntry={onSaveLedgerEntry || (() => {})}
+          onDeleteLedgerEntry={onDeleteLedgerEntry || (() => {})}
+          portalRole="ADMIN"
+          recordedByName={adminDisplayName}
+          showNotify={showNotify || (() => {})}
+        />
       )}
 
       {/* TAB: Official Stamp & Signatures */}

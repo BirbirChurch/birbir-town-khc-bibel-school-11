@@ -178,6 +178,57 @@
         "updatedAtMs": { "type": "number", "description": "Last update epoch milliseconds" }
       },
       "required": ["id", "teacherName", "graduatedSchool", "documents", "updatedAtIso", "updatedAtMs"]
+    },
+    "StudentFeePayment": {
+      "title": "StudentFeePayment",
+      "description": "Student semester tuition fee payment record (4000 ETB for Degree, 2500 ETB for Diploma)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Deterministic fee payment document ID", "maxLength": 128 },
+        "studentUid": { "type": "string", "description": "Student UID", "maxLength": 128 },
+        "studentId": { "type": "string", "description": "Official student ID number", "maxLength": 64 },
+        "studentName": { "type": "string", "description": "Student full name", "maxLength": 160 },
+        "program": { "type": "string", "description": "Academic program", "enum": ["Degree", "Diploma"] },
+        "academicYear": { "type": "string", "description": "Ethiopian academic year", "maxLength": 16 },
+        "semester": { "type": "string", "description": "Academic semester (1 or 2)", "maxLength": 8 },
+        "expectedFee": { "type": "number", "description": "Expected semester fee in ETB (4000 Degree, 2500 Diploma)" },
+        "amountPaid": { "type": "number", "description": "Total amount paid in ETB" },
+        "status": { "type": "string", "description": "Tuition payment status", "enum": ["PAID", "PARTIAL", "UNPAID"] },
+        "paymentDate": { "type": "string", "description": "Payment date YYYY-MM-DD", "maxLength": 32 },
+        "paymentMethod": { "type": "string", "description": "Payment method", "enum": ["CASH", "BANK_TRANSFER", "TELEBIRR", "CBE_BIRR", "OTHER"] },
+        "receiptNumber": { "type": "string", "description": "Receipt or bank reference number", "maxLength": 80 },
+        "notes": { "type": "string", "description": "Optional payment notes", "maxLength": 400 },
+        "recordedBy": { "type": "string", "description": "Admin or Dean who recorded the payment", "maxLength": 120 },
+        "updatedAtIso": { "type": "string", "description": "Last update ISO timestamp", "maxLength": 64 },
+        "updatedAtMs": { "type": "number", "description": "Last update epoch milliseconds" }
+      },
+      "required": ["id", "studentUid", "studentId", "studentName", "program", "academicYear", "semester", "expectedFee", "amountPaid", "status", "recordedBy", "updatedAtIso", "updatedAtMs"]
+    },
+    "FinancialLedgerEntry": {
+      "title": "FinancialLedgerEntry",
+      "description": "School income and expense financial ledger entry managed by Super Admin and Academic Dean",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Unique financial ledger entry ID", "maxLength": 128 },
+        "type": { "type": "string", "description": "Entry direction", "enum": ["INCOME", "EXPENSE"] },
+        "category": { "type": "string", "description": "Financial category", "enum": ["TUITION", "DONATION", "OFFERING", "BOOK_SALES", "OTHER_INCOME", "INSTRUCTOR_ALLOWANCE", "UTILITIES_RENT", "TEACHING_MATERIALS", "MAINTENANCE", "STUDENT_SUPPORT", "OTHER_EXPENSE"] },
+        "title": { "type": "string", "description": "Description or title of income/expense", "maxLength": 200 },
+        "amount": { "type": "number", "description": "Amount in ETB" },
+        "date": { "type": "string", "description": "Transaction date YYYY-MM-DD", "maxLength": 32 },
+        "academicYear": { "type": "string", "description": "Ethiopian academic year", "maxLength": 16 },
+        "semester": { "type": "string", "description": "Academic semester (1 or 2)", "maxLength": 8 },
+        "paymentMethod": { "type": "string", "description": "Payment channel", "enum": ["CASH", "BANK_TRANSFER", "TELEBIRR", "CBE_BIRR", "OTHER"] },
+        "referenceNo": { "type": "string", "description": "Voucher, receipt, or bank reference", "maxLength": 80 },
+        "partyName": { "type": "string", "description": "Payer or payee name", "maxLength": 160 },
+        "notes": { "type": "string", "description": "Additional ledger notes", "maxLength": 600 },
+        "recordedBy": { "type": "string", "description": "Name of recording Admin or Dean", "maxLength": 120 },
+        "recordedByRole": { "type": "string", "description": "Role of recorder", "enum": ["ADMIN", "DEAN"] },
+        "createdAtIso": { "type": "string", "description": "Creation ISO timestamp", "maxLength": 64 },
+        "createdAtMs": { "type": "number", "description": "Creation epoch milliseconds" },
+        "updatedAtIso": { "type": "string", "description": "Last update ISO timestamp", "maxLength": 64 },
+        "updatedAtMs": { "type": "number", "description": "Last update epoch milliseconds" }
+      },
+      "required": ["id", "type", "category", "title", "amount", "date", "academicYear", "semester", "recordedBy", "recordedByRole", "createdAtIso", "createdAtMs", "updatedAtIso", "updatedAtMs"]
     }
   },
   "firestore": {
@@ -232,6 +283,14 @@
     "/teacher_profiles/{profileId}": {
       "schema": "TeacherProfile",
       "description": "Instructor profiles including graduated school, email, and credential documents"
+    },
+    "/student_fee_payments/{paymentId}": {
+      "schema": "StudentFeePayment",
+      "description": "Student semester tuition payments (4000 ETB Degree, 2500 ETB Diploma)"
+    },
+    "/financial_ledger/{entryId}": {
+      "schema": "FinancialLedgerEntry",
+      "description": "Income and expense ledger entries managed by Admin and Dean"
     }
   }
 }

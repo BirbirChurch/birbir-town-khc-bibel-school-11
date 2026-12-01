@@ -14,7 +14,7 @@ import {
   Unsubscribe
 } from 'firebase/firestore';
 import { db, firebaseConfig, auth } from '../firebase.ts';
-import { ActiveSessionRecord, BlockedBrowserRecord, Course, FailedLoginAlert, GradeBreakdown, OfficialSignaturesConfig, SemesterReleaseConfig, Student, TeacherDocument, TeacherProfile } from '../types.ts';
+import { ActiveSessionRecord, BlockedBrowserRecord, Course, FailedLoginAlert, FinancialLedgerEntry, getDefaultSemesterFee, GradeBreakdown, OfficialSignaturesConfig, SemesterReleaseConfig, Student, StudentFeePayment, TeacherDocument, TeacherProfile } from '../types.ts';
 
 // Startup Firestore connectivity probe
 async function testConnection() {
@@ -1242,6 +1242,215 @@ export function subscribeToTeacherProfiles(
     return () => {};
   }
 }
+
+export function makeStudentFeePaymentId(studentUid: string, academicYear: string, semester: string): string {
+  const safeUid = String(studentUid || 'unknown').replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 80);
+  const safeYear = String(academicYear || '2019').replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 16);
+  const safeSem = String(semester || '1').replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 8);
+  return `fee_${safeUid}_${safeYear}_s${safeSem}`.slice(0, 128);
+}
+
+function sanitizeStudentFeePaymentPayload(payment: StudentFeePayment): StudentFeePayment {
+  const safeId = (payment.id || makeStudentFeePaymentId(payment.studentUid, payment.academicYear, payment.semester))
+    .replace(/[^a-zA-Z0-9_\-]/g, '_')
+    .slice(0, 128);
+  const now = Date.now();
+  const program = payment.program === 'Degree' ? 'Degree' : 'Diploma';
+  const defaultFee = getDefaultSemesterFee(program);
+  const expectedFee = Number.isFinite(payment.expectedFee) && payment.expectedFee >= 0
+    ? Math.min(1000000, Math.round(payment.expectedFee))
+    : defaultFee;
+  const amountPaid = Number.isFinite(payment.amountPaid) && payment.amountPaid >= 0
+    ? Math.min(1000000, Math.round(payment.amountPaid))
+    : 0;
+  const status: StudentFeePayment['status'] =
+    amountPaid >= expectedFee && expectedFee > 0 ? 'PAID' : amountPaid > 0 ? 'PARTIAL' : 'UNPAID';
+
+  const out: StudentFeePayment = {
+    id: safeId,
+    studentUid: String(payment.studentUid || 'unknown').slice(0, 128),
+    studentId: String(payment.studentId || 'UNKNOWN').slice(0, 64),
+    studentName: String(payment.studentName || 'Student').slice(0, 160),
+    program,
+    academicYear: String(payment.academicYear || '2019').slice(0, 16),
+    semester: String(payment.semester || '1').slice(0, 8),
+    expectedFee,
+    amountPaid,
+    status,
+    recordedBy: String(payment.recordedBy || 'Admin').slice(0, 120),
+    updatedAtIso: String(payment.updatedAtIso || new Date(now).toISOString()).slice(0, 64),
+    updatedAtMs: Number.isFinite(payment.updatedAtMs) && payment.updatedAtMs > 0 ? payment.updatedAtMs : now
+  };
+
+  if (payment.paymentDate) out.paymentDate = String(payment.paymentDate).slice(0, 32);
+  if (
+    payment.paymentMethod &&
+    ['CASH', 'BANK_TRANSFER', 'TELEBIRR', 'CBE_BIRR', 'OTHER'].includes(payment.paymentMethod)
+  ) {
+    out.paymentMethod = payment.paymentMethod;
+  }
+  if (payment.receiptNumber) out.receiptNumber = String(payment.receiptNumber).trim().slice(0, 80);
+  if (payment.notes) out.notes = String(payment.notes).trim().slice(0, 400);
+  return out;
+}
+
+export async function upsertStudentFeePaymentToFirestore(payment: StudentFeePayment): Promise<{ success: boolean; error?: string }> {
+  const payload = sanitizeStudentFeePaymentPayload(payment);
+  const path = `student_fee_payments/${payload.id}`;
+  try {
+    await setDoc(doc(db, 'student_fee_payments', payload.id), payload);
+    return { success: true };
+  } catch (e: any) {
+    handleFirestoreError(e, OperationType.WRITE, path);
+    return { success: false, error: e?.message || String(e) };
+  }
+}
+
+export async function deleteStudentFeePaymentFromFirestore(paymentId: string): Promise<{ success: boolean; error?: string }> {
+  const safeId = paymentId.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 128);
+  const path = `student_fee_payments/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'student_fee_payments', safeId));
+    return { success: true };
+  } catch (e: any) {
+    handleFirestoreError(e, OperationType.DELETE, path);
+    return { success: false, error: e?.message || String(e) };
+  }
+}
+
+export function subscribeToStudentFeePayments(
+  onPaymentsChange: (payments: StudentFeePayment[]) => void
+): () => void {
+  const path = 'student_fee_payments';
+  try {
+    const q = query(collection(db, path), orderBy('updatedAtMs', 'desc'), limit(500));
+    return onSnapshot(
+      q,
+      (snapshot) => {
+        const list: StudentFeePayment[] = [];
+        snapshot.forEach((docSnap) => {
+          const data = docSnap.data() as StudentFeePayment;
+          if (data && data.id && data.studentUid) {
+            list.push(data);
+          }
+        });
+        onPaymentsChange(list);
+      },
+      (err) => {
+        handleFirestoreError(err, OperationType.LIST, path);
+      }
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+    return () => {};
+  }
+}
+
+function sanitizeFinancialLedgerPayload(entry: FinancialLedgerEntry): FinancialLedgerEntry {
+  const safeId = String(entry.id || `fin_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`)
+    .replace(/[^a-zA-Z0-9_\-]/g, '_')
+    .slice(0, 128);
+  const now = Date.now();
+  const type: FinancialLedgerEntry['type'] = entry.type === 'EXPENSE' ? 'EXPENSE' : 'INCOME';
+  const validCategories: FinancialLedgerEntry['category'][] = [
+    'TUITION',
+    'DONATION',
+    'OFFERING',
+    'BOOK_SALES',
+    'OTHER_INCOME',
+    'INSTRUCTOR_ALLOWANCE',
+    'UTILITIES_RENT',
+    'TEACHING_MATERIALS',
+    'MAINTENANCE',
+    'STUDENT_SUPPORT',
+    'OTHER_EXPENSE'
+  ];
+  const fallbackCat = type === 'INCOME' ? 'OTHER_INCOME' : 'OTHER_EXPENSE';
+  const category = validCategories.includes(entry.category) ? entry.category : fallbackCat;
+  const amount = Number.isFinite(entry.amount) && entry.amount > 0 ? Math.min(100000000, Math.round(entry.amount * 100) / 100) : 1;
+  const createdMs = Number.isFinite(entry.createdAtMs) && entry.createdAtMs > 0 ? entry.createdAtMs : now;
+
+  const out: FinancialLedgerEntry = {
+    id: safeId,
+    type,
+    category,
+    title: String(entry.title || 'Financial Entry').trim().slice(0, 200) || 'Financial Entry',
+    amount,
+    date: String(entry.date || new Date(now).toISOString().slice(0, 10)).slice(0, 32),
+    academicYear: String(entry.academicYear || '2019').slice(0, 16),
+    semester: String(entry.semester || '1').slice(0, 8),
+    recordedBy: String(entry.recordedBy || 'Admin').slice(0, 120),
+    recordedByRole: entry.recordedByRole === 'DEAN' ? 'DEAN' : 'ADMIN',
+    createdAtIso: String(entry.createdAtIso || new Date(createdMs).toISOString()).slice(0, 64),
+    createdAtMs: createdMs,
+    updatedAtIso: String(entry.updatedAtIso || new Date(now).toISOString()).slice(0, 64),
+    updatedAtMs: Number.isFinite(entry.updatedAtMs) && entry.updatedAtMs > 0 ? entry.updatedAtMs : now
+  };
+
+  if (
+    entry.paymentMethod &&
+    ['CASH', 'BANK_TRANSFER', 'TELEBIRR', 'CBE_BIRR', 'OTHER'].includes(entry.paymentMethod)
+  ) {
+    out.paymentMethod = entry.paymentMethod;
+  }
+  if (entry.referenceNo) out.referenceNo = String(entry.referenceNo).trim().slice(0, 80);
+  if (entry.partyName) out.partyName = String(entry.partyName).trim().slice(0, 160);
+  if (entry.notes) out.notes = String(entry.notes).trim().slice(0, 600);
+  return out;
+}
+
+export async function upsertFinancialLedgerEntryToFirestore(entry: FinancialLedgerEntry): Promise<{ success: boolean; error?: string }> {
+  const payload = sanitizeFinancialLedgerPayload(entry);
+  const path = `financial_ledger/${payload.id}`;
+  try {
+    await setDoc(doc(db, 'financial_ledger', payload.id), payload);
+    return { success: true };
+  } catch (e: any) {
+    handleFirestoreError(e, OperationType.WRITE, path);
+    return { success: false, error: e?.message || String(e) };
+  }
+}
+
+export async function deleteFinancialLedgerEntryFromFirestore(entryId: string): Promise<{ success: boolean; error?: string }> {
+  const safeId = entryId.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 128);
+  const path = `financial_ledger/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'financial_ledger', safeId));
+    return { success: true };
+  } catch (e: any) {
+    handleFirestoreError(e, OperationType.DELETE, path);
+    return { success: false, error: e?.message || String(e) };
+  }
+}
+
+export function subscribeToFinancialLedger(
+  onEntriesChange: (entries: FinancialLedgerEntry[]) => void
+): () => void {
+  const path = 'financial_ledger';
+  try {
+    const q = query(collection(db, path), orderBy('updatedAtMs', 'desc'), limit(500));
+    return onSnapshot(
+      q,
+      (snapshot) => {
+        const list: FinancialLedgerEntry[] = [];
+        snapshot.forEach((docSnap) => {
+          const data = docSnap.data() as FinancialLedgerEntry;
+          if (data && data.id && data.title) {
+            list.push(data);
+          }
+        });
+        onEntriesChange(list);
+      },
+      (err) => {
+        handleFirestoreError(err, OperationType.LIST, path);
+      }
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+    return () => {};
+  }
+}
+
 
 
 

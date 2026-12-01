@@ -235,5 +235,69 @@ export interface TeacherProfile {
   updatedAtMs: number;
 }
 
+export const DEFAULT_DEGREE_SEMESTER_FEE = 4000;
+export const DEFAULT_DIPLOMA_SEMESTER_FEE = 2500;
 
+export function getDefaultSemesterFee(program: ProgramType): number {
+  return program === 'Degree' ? DEFAULT_DEGREE_SEMESTER_FEE : DEFAULT_DIPLOMA_SEMESTER_FEE;
+}
 
+export type StudentFeeStatus = 'PAID' | 'PARTIAL' | 'UNPAID';
+
+export type PaymentMethodType = 'CASH' | 'BANK_TRANSFER' | 'TELEBIRR' | 'CBE_BIRR' | 'OTHER';
+
+export interface StudentFeePayment {
+  id: string;
+  studentUid: string;
+  studentId: string;
+  studentName: string;
+  program: ProgramType;
+  academicYear: string;
+  semester: string;
+  expectedFee: number;
+  amountPaid: number;
+  status: StudentFeeStatus;
+  paymentDate?: string;
+  paymentMethod?: PaymentMethodType;
+  receiptNumber?: string;
+  notes?: string;
+  recordedBy: string;
+  updatedAtIso: string;
+  updatedAtMs: number;
+}
+
+export type LedgerEntryType = 'INCOME' | 'EXPENSE';
+
+export type LedgerCategory =
+  | 'TUITION'
+  | 'DONATION'
+  | 'OFFERING'
+  | 'BOOK_SALES'
+  | 'OTHER_INCOME'
+  | 'INSTRUCTOR_ALLOWANCE'
+  | 'UTILITIES_RENT'
+  | 'TEACHING_MATERIALS'
+  | 'MAINTENANCE'
+  | 'STUDENT_SUPPORT'
+  | 'OTHER_EXPENSE';
+
+export interface FinancialLedgerEntry {
+  id: string;
+  type: LedgerEntryType;
+  category: LedgerCategory;
+  title: string;
+  amount: number;
+  date: string;
+  academicYear: string;
+  semester: string;
+  paymentMethod?: PaymentMethodType;
+  referenceNo?: string;
+  partyName?: string;
+  notes?: string;
+  recordedBy: string;
+  recordedByRole: 'ADMIN' | 'DEAN';
+  createdAtIso: string;
+  createdAtMs: number;
+  updatedAtIso: string;
+  updatedAtMs: number;
+}

@@ -34,7 +34,7 @@ import {
   generateStudentPasskey
 } from './data/initialData.ts';
 import { sortStudentsByAmharicName } from './utils/amharicSort.ts';
-import { ActiveSessionRecord, Course, CurrentUser, FailedLoginAlert, FailedLoginReason, BlockedBrowserRecord, GradeBreakdown, OfficialSignaturesConfig, SemesterReleaseConfig, Student, SystemNotification, TeacherProfile, UserRole } from './types.ts';
+import { ActiveSessionRecord, Course, CurrentUser, FailedLoginAlert, FailedLoginReason, BlockedBrowserRecord, FinancialLedgerEntry, GradeBreakdown, OfficialSignaturesConfig, SemesterReleaseConfig, Student, StudentFeePayment, SystemNotification, TeacherProfile, UserRole } from './types.ts';
 import { useLanguage, formatRole, formatCourseTitle, formatProgram } from './utils/i18n.tsx';
 import { Ban, Globe } from 'lucide-react';
 import { auth } from './firebase.ts';
@@ -89,6 +89,12 @@ import {
   fetchAutoBlockThresholdFromFirestore,
   upsertTeacherProfileToFirestore,
   subscribeToTeacherProfiles,
+  upsertStudentFeePaymentToFirestore,
+  deleteStudentFeePaymentFromFirestore,
+  subscribeToStudentFeePayments,
+  upsertFinancialLedgerEntryToFirestore,
+  deleteFinancialLedgerEntryFromFirestore,
+  subscribeToFinancialLedger,
   FirebaseConnectionReport
 } from './services/firebaseSync.ts';
 
@@ -489,6 +495,26 @@ export default function App() {
   const [teacherProfiles, setTeacherProfiles] = useState<TeacherProfile[]>(() => {
     try {
       const stored = localStorage.getItem('bk_teacher_profiles');
+      return stored ? JSON.parse(stored) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  // Student Semester Fee Payments (Degree 4,000 ETB / Diploma 2,500 ETB)
+  const [feePayments, setFeePayments] = useState<StudentFeePayment[]>(() => {
+    try {
+      const stored = localStorage.getItem('bk_student_fee_payments');
+      return stored ? JSON.parse(stored) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  // Financial Income & Expense Ledger (Admin & Dean)
+  const [ledgerEntries, setLedgerEntries] = useState<FinancialLedgerEntry[]>(() => {
+    try {
+      const stored = localStorage.getItem('bk_financial_ledger');
       return stored ? JSON.parse(stored) : [];
     } catch {
       return [];
@@ -1791,20 +1817,53 @@ export default function App() {
       });
     });
 
-    const unsubTeacherProfiles = subscribeToTeacherProfiles((remoteProfiles) => {
-      setTeacherProfiles(remoteProfiles);
-      try {
-        localStorage.setItem('bk_teacher_profiles', JSON.stringify(remoteProfiles));
-      } catch (_) {}
-    });
-
     return () => {
       unsubAlerts();
       unsubBlockedBrowsers();
       unsubSessions();
-      unsubTeacherProfiles();
     };
   }, [currentUser?.role, currentSessionId]);
+
+  // Shared Firestore subscriptions for Admin, Dean, and Student (Teacher Profiles, Tuition Fees, Financial Ledger)
+  useEffect(() => {
+    if (!currentUser) return;
+    const unsubs: Array<() => void> = [];
+
+    if (currentUser.role === 'ADMIN' || currentUser.role === 'DEAN') {
+      unsubs.push(
+        subscribeToTeacherProfiles((remoteProfiles) => {
+          setTeacherProfiles(remoteProfiles);
+          try {
+            localStorage.setItem('bk_teacher_profiles', JSON.stringify(remoteProfiles));
+          } catch (_) {}
+        })
+      );
+
+      unsubs.push(
+        subscribeToFinancialLedger((remoteEntries) => {
+          setLedgerEntries(remoteEntries);
+          try {
+            localStorage.setItem('bk_financial_ledger', JSON.stringify(remoteEntries));
+          } catch (_) {}
+        })
+      );
+    }
+
+    if (currentUser.role === 'ADMIN' || currentUser.role === 'DEAN' || currentUser.role === 'STUDENT') {
+      unsubs.push(
+        subscribeToStudentFeePayments((remotePayments) => {
+          setFeePayments(remotePayments);
+          try {
+            localStorage.setItem('bk_student_fee_payments', JSON.stringify(remotePayments));
+          } catch (_) {}
+        })
+      );
+    }
+
+    return () => {
+      unsubs.forEach((fn) => fn());
+    };
+  }, [currentUser?.role]);
 
   const handleFailedLoginAttempt = React.useCallback(
     (attempt: {
@@ -2226,6 +2285,96 @@ export default function App() {
     } else {
       showNotification(
         t(`ፕሮፋይሉ በአካባቢ ተቀምጧል (Cloud note: ${res.error || 'offline'})`, `Profile saved locally (Cloud note: ${res.error || 'offline'})`),
+        'warning'
+      );
+    }
+  };
+
+  // Save or update student semester tuition payment (Degree 4,000 ETB / Diploma 2,500 ETB)
+  const handleSaveFeePayment = async (payment: StudentFeePayment) => {
+    setFeePayments((prev) => {
+      const idx = prev.findIndex((p) => p.id === payment.id);
+      const next = idx >= 0 ? prev.map((p, i) => (i === idx ? payment : p)) : [payment, ...prev];
+      try {
+        localStorage.setItem('bk_student_fee_payments', JSON.stringify(next));
+      } catch (_) {}
+      return next;
+    });
+    const res = await upsertStudentFeePaymentToFirestore(payment);
+    if (res.success) {
+      showNotification(
+        t(`የ"${payment.studentName}" የሴሚስተር ክፍያ በስኬት ተመዝግቧል!`, `Semester tuition payment for "${payment.studentName}" saved!`),
+        'success'
+      );
+    } else {
+      showNotification(
+        t(`ክፍያው በአካባቢ ተቀምጧል (Cloud note: ${res.error || 'offline'})`, `Payment saved locally (Cloud note: ${res.error || 'offline'})`),
+        'warning'
+      );
+    }
+  };
+
+  // Delete/reset a student semester tuition record
+  const handleDeleteFeePayment = async (paymentId: string) => {
+    setFeePayments((prev) => {
+      const next = prev.filter((p) => p.id !== paymentId);
+      try {
+        localStorage.setItem('bk_student_fee_payments', JSON.stringify(next));
+      } catch (_) {}
+      return next;
+    });
+    const res = await deleteStudentFeePaymentFromFirestore(paymentId);
+    if (res.success) {
+      showNotification(t('የተማሪው የክፍያ መዝገብ ተሰርዟል።', 'Student tuition payment record reset.'), 'info');
+    } else {
+      showNotification(
+        t(`መዝገቡ በአካባቢ ተሰርዟል (Cloud note: ${res.error || 'offline'})`, `Record removed locally (Cloud note: ${res.error || 'offline'})`),
+        'warning'
+      );
+    }
+  };
+
+  // Save or update financial ledger entry (Income / Expense)
+  const handleSaveLedgerEntry = async (entry: FinancialLedgerEntry) => {
+    setLedgerEntries((prev) => {
+      const idx = prev.findIndex((item) => item.id === entry.id);
+      const next = idx >= 0 ? prev.map((item, i) => (i === idx ? entry : item)) : [entry, ...prev];
+      try {
+        localStorage.setItem('bk_financial_ledger', JSON.stringify(next));
+      } catch (_) {}
+      return next;
+    });
+    const res = await upsertFinancialLedgerEntryToFirestore(entry);
+    if (res.success) {
+      showNotification(
+        entry.type === 'INCOME'
+          ? t('የገቢ መዝገብ በስኬት ተቀምጧል!', 'Income entry saved successfully!')
+          : t('የወጪ መዝገብ በስኬት ተቀምጧል!', 'Expense entry saved successfully!'),
+        'success'
+      );
+    } else {
+      showNotification(
+        t(`መዝገቡ በአካባቢ ተቀምጧል (Cloud note: ${res.error || 'offline'})`, `Entry saved locally (Cloud note: ${res.error || 'offline'})`),
+        'warning'
+      );
+    }
+  };
+
+  // Delete financial ledger entry
+  const handleDeleteLedgerEntry = async (entryId: string) => {
+    setLedgerEntries((prev) => {
+      const next = prev.filter((item) => item.id !== entryId);
+      try {
+        localStorage.setItem('bk_financial_ledger', JSON.stringify(next));
+      } catch (_) {}
+      return next;
+    });
+    const res = await deleteFinancialLedgerEntryFromFirestore(entryId);
+    if (res.success) {
+      showNotification(t('የገቢ/ወጪ መዝገቡ ተሰርዟል።', 'Ledger entry deleted.'), 'info');
+    } else {
+      showNotification(
+        t(`በአካባቢ ተሰርዟል (Cloud note: ${res.error || 'offline'})`, `Removed locally (Cloud note: ${res.error || 'offline'})`),
         'warning'
       );
     }
@@ -2962,6 +3111,12 @@ export default function App() {
                 onDeleteActiveSession={handleDeleteActiveSession}
                 teacherProfiles={teacherProfiles}
                 onSaveTeacherProfile={handleSaveTeacherProfile}
+                feePayments={feePayments}
+                ledgerEntries={ledgerEntries}
+                onSaveFeePayment={handleSaveFeePayment}
+                onDeleteFeePayment={handleDeleteFeePayment}
+                onSaveLedgerEntry={handleSaveLedgerEntry}
+                onDeleteLedgerEntry={handleDeleteLedgerEntry}
                 adminDisplayName={currentUser.name}
               />
             )}
@@ -3022,6 +3177,12 @@ export default function App() {
                 onQuickAssignTeacher={handleQuickAssignTeacher}
                 teacherProfiles={teacherProfiles}
                 onSaveTeacherProfile={handleSaveTeacherProfile}
+                feePayments={feePayments}
+                ledgerEntries={ledgerEntries}
+                onSaveFeePayment={handleSaveFeePayment}
+                onDeleteFeePayment={handleDeleteFeePayment}
+                onSaveLedgerEntry={handleSaveLedgerEntry}
+                onDeleteLedgerEntry={handleDeleteLedgerEntry}
                 deanDisplayName={currentUser.name}
               />
             )}
@@ -3114,6 +3275,7 @@ export default function App() {
                 individualPdfPrintAllowed={individualPdfPrintAllowed}
                 officialConfig={officialConfig}
                 churchLogo={churchLogo}
+                feePayments={feePayments}
                 onOpenTranscript={(year, sem) => {
                   setTranscriptYear(year || '');
                   setTranscriptSemester(sem || '');

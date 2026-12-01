@@ -20,9 +20,11 @@ import {
   ChevronRight,
   Users,
   X,
-  Eye
+  Eye,
+  Wallet
 } from 'lucide-react';
-import { Course, GradeBreakdown, OfficialSignaturesConfig, SemesterReleaseConfig, Student } from '../types.ts';
+import { Course, getDefaultSemesterFee, GradeBreakdown, OfficialSignaturesConfig, SemesterReleaseConfig, Student, StudentFeePayment } from '../types.ts';
+import { makeStudentFeePaymentId } from '../services/firebaseSync.ts';
 import {
   calculateStudentGPA,
   getCourseAssessmentItems,
@@ -66,6 +68,7 @@ interface StudentPortalProps {
   individualFullTranscriptRelease?: Record<string, boolean>;
   officialConfig?: OfficialSignaturesConfig;
   churchLogo?: string;
+  feePayments?: StudentFeePayment[];
   onOpenTranscript: (year?: string, sem?: string) => void;
 }
 
@@ -89,6 +92,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   individualFullTranscriptRelease,
   officialConfig,
   churchLogo,
+  feePayments = [],
   onOpenTranscript
 }) => {
   const { lang, t } = useLanguage();
@@ -309,6 +313,32 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
     if (activeTab.isCumulative) return '0.00';
     return calculateStudentGPA(student, studentCourses, grades, activeYear, activeSem);
   }, [student, studentCourses, grades, activeYear, activeSem, activeTab]);
+
+  // Student semester tuition status for the active tab (or current term when viewing Cumulative)
+  const feeTermYear = activeYear === 'ALL' ? currentYear : activeYear;
+  const feeTermSem = activeSem === 'ALL' ? currentSemester : activeSem;
+  const studentFeeSummary = useMemo(() => {
+    const defaultExpected = getDefaultSemesterFee(student.program);
+    const paymentId = makeStudentFeePaymentId(student.uid, feeTermYear, feeTermSem);
+    const record = feePayments.find(
+      (p) =>
+        p.id === paymentId ||
+        (p.studentUid === student.uid && p.academicYear === feeTermYear && p.semester === feeTermSem)
+    );
+    const expectedAmount = record?.expectedFee ?? defaultExpected;
+    const paidAmount = record?.amountPaid ?? 0;
+    const remaining = Math.max(0, expectedAmount - paidAmount);
+    const status =
+      record?.status ?? (paidAmount >= expectedAmount ? 'PAID' : paidAmount > 0 ? 'PARTIAL' : 'UNPAID');
+    return {
+      expectedAmount,
+      paidAmount,
+      remaining,
+      status,
+      receiptNumber: record?.receiptNumber || '',
+      paymentDate: record?.paymentDate || ''
+    };
+  }, [feePayments, student.uid, student.program, feeTermYear, feeTermSem]);
 
   // Check if PDF print is allowed for this student
   const isPdfPrintAllowed = (
@@ -754,6 +784,66 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
             <span className="text-xl sm:text-3xl font-black text-amber-950 font-mono">
               {!canViewCurrentTab ? '🔒 ***' : activeTab.isCumulative ? (cumulativeData?.cgpa || '0.00') : currentSemesterGPA}
             </span>
+          </div>
+        </div>
+      </div>
+
+      {/* Semester Tuition Fee Status Banner (Degree 4,000 ETB / Diploma 2,500 ETB) */}
+      <div
+        className={`rounded-2xl border p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs ${
+          studentFeeSummary.status === 'PAID'
+            ? 'bg-emerald-50/90 border-emerald-200 text-emerald-950'
+            : studentFeeSummary.status === 'PARTIAL'
+            ? 'bg-amber-50/90 border-amber-200 text-amber-950'
+            : 'bg-slate-50 border-slate-200 text-slate-900'
+        }`}
+      >
+        <div className="flex items-start sm:items-center gap-3">
+          <div
+            className={`p-2 rounded-xl shrink-0 ${
+              studentFeeSummary.status === 'PAID'
+                ? 'bg-emerald-700 text-white'
+                : studentFeeSummary.status === 'PARTIAL'
+                ? 'bg-amber-500 text-slate-950'
+                : 'bg-slate-200 text-slate-700'
+            }`}
+          >
+            <Wallet className="w-4 h-4" />
+          </div>
+          <div className="text-xs space-y-0.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-extrabold">
+                {t('የሴሚስተር ትምህርት ክፍያ ሁኔታ', 'Semester Tuition Status')} ({formatCalendarYear(feeTermYear, lang)} · {formatSemester(feeTermSem, lang)})
+              </span>
+              <span
+                className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
+                  studentFeeSummary.status === 'PAID'
+                    ? 'bg-emerald-700 text-white'
+                    : studentFeeSummary.status === 'PARTIAL'
+                    ? 'bg-amber-500 text-slate-950'
+                    : 'bg-rose-100 text-rose-800 border border-rose-200'
+                }`}
+              >
+                {studentFeeSummary.status === 'PAID'
+                  ? t('ሙሉ በሙሉ ተከፍሏል ✓', 'PAID IN FULL ✓')
+                  : studentFeeSummary.status === 'PARTIAL'
+                  ? t('በከፊል ተከፍሏል', 'PARTIALLY PAID')
+                  : t('አልተከፈለም', 'UNPAID')}
+              </span>
+            </div>
+            <p className="text-[11px] opacity-85 font-medium">
+              {t('የፕሮግራም ክፍያ:', 'Program Fee:')}{' '}
+              <strong className="font-mono">{studentFeeSummary.expectedAmount.toLocaleString('en-US')} {t('ብር', 'ETB')}</strong>
+              {' · '}
+              {t('የተከፈለ:', 'Paid:')}{' '}
+              <strong className="font-mono">{studentFeeSummary.paidAmount.toLocaleString('en-US')} {t('ብር', 'ETB')}</strong>
+              {' · '}
+              {t('ቀሪ:', 'Balance:')}{' '}
+              <strong className="font-mono">{studentFeeSummary.remaining.toLocaleString('en-US')} {t('ብር', 'ETB')}</strong>
+              {studentFeeSummary.receiptNumber && (
+                <span> · {t('ደረሰኝ:', 'Receipt:')} <strong className="font-mono">{studentFeeSummary.receiptNumber}</strong></span>
+              )}
+            </p>
           </div>
         </div>
       </div>

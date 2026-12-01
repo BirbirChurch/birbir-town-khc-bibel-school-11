@@ -27,9 +27,10 @@ import {
   FileCode,
   Building2,
   Mail,
-  Send
+  Send,
+  Wallet
 } from 'lucide-react';
-import { Course, GradeBreakdown, OfficialSignaturesConfig, ProgramType, SemesterReleaseConfig, Student, TeacherProfile } from '../types.ts';
+import { Course, FinancialLedgerEntry, GradeBreakdown, OfficialSignaturesConfig, ProgramType, SemesterReleaseConfig, Student, StudentFeePayment, TeacherProfile } from '../types.ts';
 import { FirebaseConnectionReport } from '../services/firebaseSync.ts';
 import { sortStudentsByAmharicName } from '../utils/amharicSort.ts';
 import { calculateGradeDetails, calculateStudentGPA, getCourseAssessmentConfig, getCourseAssessmentItems, getCriterionScore, getEffectiveGradeValues, getGradeKey, rankStudentsByPerformance, RankedStudentEntry, resolveGradeBreakdown } from '../utils/gradeCalculations.ts';
@@ -47,6 +48,7 @@ import { SemesterReleaseControl } from './SemesterReleaseControl.tsx';
 import { BatchScoreFillModal } from './BatchScoreFillModal.tsx';
 import { TeacherProfilesManager } from './TeacherProfilesManager.tsx';
 import { SendEmailModal } from './SendEmailModal.tsx';
+import { FinanceManager } from './FinanceManager.tsx';
 import { SchoolEmailRecipient } from '../utils/clientContext.ts';
 import { syncGradesToFirestore } from '../services/firebaseSync.ts';
 import {
@@ -107,6 +109,12 @@ interface DeanPortalProps {
   onOpenFirebaseModal?: () => void;
   teacherProfiles?: TeacherProfile[];
   onSaveTeacherProfile?: (profile: TeacherProfile) => Promise<void> | void;
+  feePayments?: StudentFeePayment[];
+  ledgerEntries?: FinancialLedgerEntry[];
+  onSaveFeePayment?: (payment: StudentFeePayment) => Promise<void> | void;
+  onDeleteFeePayment?: (paymentId: string) => Promise<void> | void;
+  onSaveLedgerEntry?: (entry: FinancialLedgerEntry) => Promise<void> | void;
+  onDeleteLedgerEntry?: (entryId: string) => Promise<void> | void;
   deanDisplayName?: string;
 }
 
@@ -155,10 +163,16 @@ export const DeanPortal: React.FC<DeanPortalProps> = ({
   onOpenFirebaseModal,
   teacherProfiles = [],
   onSaveTeacherProfile,
+  feePayments = [],
+  ledgerEntries = [],
+  onSaveFeePayment,
+  onDeleteFeePayment,
+  onSaveLedgerEntry,
+  onDeleteLedgerEntry,
   deanDisplayName = 'Academic Dean'
 }) => {
   const { lang, t } = useLanguage();
-  const [activeTab, setActiveTab] = useState<'courses' | 'supervision' | 'transcripts' | 'teachers' | 'teacher_profiles' | 'graduation' | 'official_signatures'>('courses');
+  const [activeTab, setActiveTab] = useState<'courses' | 'supervision' | 'transcripts' | 'teachers' | 'teacher_profiles' | 'finance' | 'graduation' | 'official_signatures'>('courses');
   const [emailModalRecipients, setEmailModalRecipients] = useState<SchoolEmailRecipient[] | null>(null);
   const [courseProgramFilter, setCourseProgramFilter] = useState<'ALL' | ProgramType>('ALL');
   const [newYearInput, setNewYearInput] = useState('');
@@ -921,6 +935,18 @@ export const DeanPortal: React.FC<DeanPortalProps> = ({
         </button>
 
         <button
+          onClick={() => setActiveTab('finance')}
+          className={`py-2.5 px-3.5 sm:px-4 text-xs font-bold rounded-t-xl transition-all border-b-2 flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0 min-h-[44px] ${
+            activeTab === 'finance'
+              ? 'border-emerald-700 text-emerald-900 bg-white shadow-xs'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
+          }`}
+        >
+          <Wallet className="w-4 h-4 text-emerald-700 shrink-0" />
+          <span>{t('ክፍያ እና ገቢ/ወጪ', 'Fees & Ledger')}</span>
+        </button>
+
+        <button
           onClick={() => setActiveTab('graduation')}
           className={`py-2.5 px-3.5 sm:px-4 text-xs font-bold rounded-t-xl transition-all border-b-2 flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0 min-h-[44px] ${
             activeTab === 'graduation'
@@ -1651,6 +1677,25 @@ export const DeanPortal: React.FC<DeanPortalProps> = ({
           teachers={teachers}
         />
 
+      )}
+
+      {/* TAB: Student Tuition & Income/Expense Ledger */}
+      {activeTab === 'finance' && (
+        <FinanceManager
+          students={students}
+          currentYear={currentYear}
+          currentSemester={currentSemester}
+          availableYears={availableYears}
+          feePayments={feePayments}
+          ledgerEntries={ledgerEntries}
+          onSaveFeePayment={onSaveFeePayment || (() => {})}
+          onDeleteFeePayment={onDeleteFeePayment}
+          onSaveLedgerEntry={onSaveLedgerEntry || (() => {})}
+          onDeleteLedgerEntry={onDeleteLedgerEntry || (() => {})}
+          portalRole="DEAN"
+          recordedByName={deanDisplayName}
+          showNotify={showNotify}
+        />
       )}
 
       {/* TAB 5: Official Signatures and Stamp */}

@@ -178,6 +178,74 @@ service cloud.firestore {
       allow delete: if isValidId(sessionId);
     }
 
+    function isValidStudentFeePayment(data, paymentId) {
+      return data is map
+        && data.keys().hasAll([
+          'id', 'studentUid', 'studentId', 'studentName', 'program',
+          'academicYear', 'semester', 'expectedFee', 'amountPaid', 'status',
+          'recordedBy', 'updatedAtIso', 'updatedAtMs'
+        ])
+        && data.keys().hasOnly([
+          'id', 'studentUid', 'studentId', 'studentName', 'program',
+          'academicYear', 'semester', 'expectedFee', 'amountPaid', 'status',
+          'paymentDate', 'paymentMethod', 'receiptNumber', 'notes',
+          'recordedBy', 'updatedAtIso', 'updatedAtMs'
+        ])
+        && data.id is string && data.id == paymentId && data.id.size() > 0 && data.id.size() <= 128
+        && data.studentUid is string && data.studentUid.size() > 0 && data.studentUid.size() <= 128
+        && data.studentId is string && data.studentId.size() > 0 && data.studentId.size() <= 64
+        && data.studentName is string && data.studentName.size() > 0 && data.studentName.size() <= 160
+        && data.program in ['Degree', 'Diploma']
+        && data.academicYear is string && data.academicYear.size() > 0 && data.academicYear.size() <= 16
+        && data.semester is string && data.semester.size() > 0 && data.semester.size() <= 8
+        && data.expectedFee is number && data.expectedFee >= 0 && data.expectedFee <= 1000000
+        && data.amountPaid is number && data.amountPaid >= 0 && data.amountPaid <= 1000000
+        && data.status in ['PAID', 'PARTIAL', 'UNPAID']
+        && (!('paymentDate' in data) || data.paymentDate == null || (data.paymentDate is string && data.paymentDate.size() <= 32))
+        && (!('paymentMethod' in data) || data.paymentMethod == null || data.paymentMethod in ['CASH', 'BANK_TRANSFER', 'TELEBIRR', 'CBE_BIRR', 'OTHER'])
+        && (!('receiptNumber' in data) || data.receiptNumber == null || (data.receiptNumber is string && data.receiptNumber.size() <= 80))
+        && (!('notes' in data) || data.notes == null || (data.notes is string && data.notes.size() <= 400))
+        && data.recordedBy is string && data.recordedBy.size() <= 120
+        && data.updatedAtIso is string && data.updatedAtIso.size() <= 64
+        && data.updatedAtMs is number && data.updatedAtMs > 0;
+    }
+
+    function isValidFinancialLedgerEntry(data, entryId) {
+      return data is map
+        && data.keys().hasAll([
+          'id', 'type', 'category', 'title', 'amount', 'date',
+          'academicYear', 'semester', 'recordedBy', 'recordedByRole',
+          'createdAtIso', 'createdAtMs', 'updatedAtIso', 'updatedAtMs'
+        ])
+        && data.keys().hasOnly([
+          'id', 'type', 'category', 'title', 'amount', 'date',
+          'academicYear', 'semester', 'paymentMethod', 'referenceNo', 'partyName', 'notes',
+          'recordedBy', 'recordedByRole',
+          'createdAtIso', 'createdAtMs', 'updatedAtIso', 'updatedAtMs'
+        ])
+        && data.id is string && data.id == entryId && data.id.size() > 0 && data.id.size() <= 128
+        && data.type in ['INCOME', 'EXPENSE']
+        && data.category in [
+          'TUITION', 'DONATION', 'OFFERING', 'BOOK_SALES', 'OTHER_INCOME',
+          'INSTRUCTOR_ALLOWANCE', 'UTILITIES_RENT', 'TEACHING_MATERIALS', 'MAINTENANCE', 'STUDENT_SUPPORT', 'OTHER_EXPENSE'
+        ]
+        && data.title is string && data.title.size() > 0 && data.title.size() <= 200
+        && data.amount is number && data.amount > 0 && data.amount <= 100000000
+        && data.date is string && data.date.size() > 0 && data.date.size() <= 32
+        && data.academicYear is string && data.academicYear.size() > 0 && data.academicYear.size() <= 16
+        && data.semester is string && data.semester.size() > 0 && data.semester.size() <= 8
+        && (!('paymentMethod' in data) || data.paymentMethod == null || data.paymentMethod in ['CASH', 'BANK_TRANSFER', 'TELEBIRR', 'CBE_BIRR', 'OTHER'])
+        && (!('referenceNo' in data) || data.referenceNo == null || (data.referenceNo is string && data.referenceNo.size() <= 80))
+        && (!('partyName' in data) || data.partyName == null || (data.partyName is string && data.partyName.size() <= 160))
+        && (!('notes' in data) || data.notes == null || (data.notes is string && data.notes.size() <= 600))
+        && data.recordedBy is string && data.recordedBy.size() <= 120
+        && data.recordedByRole in ['ADMIN', 'DEAN']
+        && data.createdAtIso is string && data.createdAtIso.size() <= 64
+        && data.createdAtMs is number && data.createdAtMs > 0
+        && data.updatedAtIso is string && data.updatedAtIso.size() <= 64
+        && data.updatedAtMs is number && data.updatedAtMs > 0;
+    }
+
     // Instructor profiles with graduated school, email, and uploaded credential documents
     match /teacher_profiles/{profileId} {
       allow list: if true;
@@ -185,6 +253,33 @@ service cloud.firestore {
       allow create, update: if isValidId(profileId)
         && isValidTeacherProfile(incoming(), profileId);
       allow delete: if isValidId(profileId);
+    }
+
+    // Student semester tuition fee payments (4000 ETB Degree, 2500 ETB Diploma)
+    match /student_fee_payments/{paymentId} {
+      allow list: if true;
+      allow get: if isValidId(paymentId);
+      allow create: if isValidId(paymentId)
+        && isValidStudentFeePayment(incoming(), paymentId);
+      allow update: if isValidId(paymentId)
+        && isValidStudentFeePayment(incoming(), paymentId)
+        && incoming().id == existing().id
+        && incoming().studentUid == existing().studentUid;
+      allow delete: if isValidId(paymentId);
+    }
+
+    // School income & expense financial ledger (Admin & Dean)
+    match /financial_ledger/{entryId} {
+      allow list: if true;
+      allow get: if isValidId(entryId);
+      allow create: if isValidId(entryId)
+        && isValidFinancialLedgerEntry(incoming(), entryId);
+      allow update: if isValidId(entryId)
+        && isValidFinancialLedgerEntry(incoming(), entryId)
+        && incoming().id == existing().id
+        && incoming().createdAtMs == existing().createdAtMs
+        && incoming().createdAtIso == existing().createdAtIso;
+      allow delete: if isValidId(entryId);
     }
 
     // System collections used by Birbir Town Bible School portal
