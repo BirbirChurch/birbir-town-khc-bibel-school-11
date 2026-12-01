@@ -11,7 +11,8 @@ import {
   formatGender,
   formatYearLevel,
   formatCalendarYear,
-  formatSemester
+  formatSemester,
+  formatStudentName
 } from '../utils/i18n.tsx';
 
 interface StudentCredentialsModalProps {
@@ -48,6 +49,7 @@ export const StudentCredentialsModal: React.FC<StudentCredentialsModalProps> = (
     const list = students.filter((s) => {
       const matchesSearch =
         s.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
+        (s.nameEn || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
         s.id.toLowerCase().includes(searchTerm.toLowerCase()) ||
         s.program.toLowerCase().includes(searchTerm.toLowerCase());
       const matchesProgram = programFilter === 'ALL' || s.program === programFilter;
@@ -87,7 +89,7 @@ export const StudentCredentialsModal: React.FC<StudentCredentialsModalProps> = (
 
     filteredStudents.forEach((s, idx) => {
       const pass = getStudentPasskey(s);
-      text += `${idx + 1}. | ${s.id} | ${s.name} | ${formatProgram(s.program, lang)} | ${pass}\n`;
+      text += `${idx + 1}. | ${s.id} | ${formatStudentName(s, lang)} | ${formatProgram(s.program, lang)} | ${pass}\n`;
     });
 
     navigator.clipboard.writeText(text);
@@ -103,7 +105,7 @@ export const StudentCredentialsModal: React.FC<StudentCredentialsModalProps> = (
     );
     filteredStudents.forEach((s, idx) => {
       const pass = getStudentPasskey(s);
-      csv += `${idx + 1},"${s.id}","${s.name}","${formatGender(s.gender, lang)}","${formatProgram(s.program, lang)}","${formatYearLevel(s.currentStudyYear || 1, lang)}","${pass}"\n`;
+      csv += `${idx + 1},"${s.id}","${formatStudentName(s, lang)}","${formatGender(s.gender, lang)}","${formatProgram(s.program, lang)}","${formatYearLevel(s.currentStudyYear || 1, lang)}","${pass}"\n`;
     });
 
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
@@ -307,7 +309,12 @@ export const StudentCredentialsModal: React.FC<StudentCredentialsModalProps> = (
                         <td className="p-2.5 font-mono text-center font-bold text-slate-500">{idx + 1}</td>
                         <td className="p-2.5 font-mono font-black text-slate-900 bg-slate-50/50">{s.id}</td>
                         <td className="p-2.5 font-bold text-slate-900">
-                          <span>{s.name}</span>
+                          <span className="block">{formatStudentName(s, lang)}</span>
+                          {s.nameEn && (
+                            <span className="block text-[10px] text-slate-500 font-medium">
+                              {lang === 'en' ? s.name : s.nameEn}
+                            </span>
+                          )}
                           <span className="block text-[10px] text-slate-400 font-normal">
                             {t('የገቡበት:', 'Admitted:')} {formatCalendarYear(s.admissionYear || '2019', lang)}
                           </span>

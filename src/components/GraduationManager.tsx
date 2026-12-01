@@ -40,6 +40,7 @@ import {
   getCriterionScore,
   getEffectiveGradeValues,
   getGradeKey,
+  is2018DiplomaEntrant,
   resolveGradeBreakdown
 } from '../utils/gradeCalculations.ts';
 import { GraduationTranscriptModal } from './GraduationTranscriptModal.tsx';
@@ -273,9 +274,7 @@ export const GraduationManager: React.FC<GraduationManagerProps> = ({
 
   // Dedicated 2018.. Diploma Graduates Grading State
   const diploma2018Students = useMemo(() => {
-    const list = students.filter(
-      (s) => s.program === 'Diploma' && (s.admissionYear === '2018' || s.id.startsWith('2018'))
-    );
+    const list = students.filter((s) => is2018DiplomaEntrant(s));
     return sortStudentsByAmharicName(list);
   }, [students]);
 
@@ -805,7 +804,7 @@ export const GraduationManager: React.FC<GraduationManagerProps> = ({
   // Batch Select all 2018.. Diploma students as Candidates
   const handleSelectAll2018Candidates = () => {
     const updated = students.map((s) => {
-      if (s.program === 'Diploma' && (s.admissionYear === '2018' || s.id.startsWith('2018'))) {
+      if (is2018DiplomaEntrant(s)) {
         return {
           ...s,
           graduationStatus: 'CANDIDATE' as const,

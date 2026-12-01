@@ -56,7 +56,7 @@ import {
   Megaphone
 } from 'lucide-react';
 import { ActiveSessionRecord, GradingScaleItem, Student, Course, GradeBreakdown, OfficialSignaturesConfig, ProgramType, SchoolAnnouncement, SemesterReleaseConfig, FailedLoginAlert, FailedLoginReason, BlockedBrowserRecord, TeacherProfile, StudentFeePayment, FinancialLedgerEntry } from '../types.ts';
-import { EmailProviderStatus, SmsProviderStatus, TelegramProviderStatus, SchoolEmailRecipient } from '../utils/clientContext.ts';
+import { EmailProviderStatus, SmsProviderStatus, TelegramProviderStatus, TelegramStudentBotStatus, testTelegramStudentBot, SchoolEmailRecipient } from '../utils/clientContext.ts';
 import { OFFICIAL_GRADING_SCALE, generateTeacherKey, DEFAULT_STUDENT_PASSKEYS, generateStudentPasskey } from '../data/initialData.ts';
 import { sortStudentsByAmharicName } from '../utils/amharicSort.ts';
 import { StudentCredentialsModal } from './StudentCredentialsModal.tsx';
@@ -95,7 +95,8 @@ import {
   formatTeacherDisplay,
   formatCourseTitle,
   formatSchedule,
-  formatRole
+  formatRole,
+  formatStudentName
 } from '../utils/i18n.tsx';
 
 interface AdminPortalProps {
@@ -192,6 +193,7 @@ interface AdminPortalProps {
   onSaveAnnouncement?: (ann: SchoolAnnouncement) => Promise<void> | void;
   onDeleteAnnouncement?: (id: string) => Promise<void> | void;
   adminDisplayName?: string;
+  telegramBotStatus?: TelegramStudentBotStatus;
 }
 
 export const AdminPortal: React.FC<AdminPortalProps> = ({
@@ -287,12 +289,16 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   announcements = [],
   onSaveAnnouncement,
   onDeleteAnnouncement,
-  adminDisplayName = 'Super Admin'
+  adminDisplayName = 'Super Admin',
+  telegramBotStatus
 }) => {
   const { lang, t } = useLanguage();
   const [adminTab, setAdminTab] = useState<'security' | 'academic_calendar' | 'teachers' | 'teacher_profiles' | 'courses' | 'students' | 'finance' | 'announcements' | 'graduation' | 'analytics' | 'official_signatures'>('security');
   const [emailModalRecipients, setEmailModalRecipients] = useState<SchoolEmailRecipient[] | null>(null);
   const [alertFilter, setAlertFilter] = useState<'all' | 'unread'>('all');
+  const [isTestingStudentBot, setIsTestingStudentBot] = useState(false);
+  const [studentBotLiveOverride, setStudentBotLiveOverride] = useState<TelegramStudentBotStatus | null>(null);
+  const effectiveStudentBotStatus = studentBotLiveOverride || telegramBotStatus;
   const [sessionFilter, setSessionFilter] = useState<'online' | 'all'>('online');
   const [isSendingTestEmail, setIsSendingTestEmail] = useState(false);
   const [isSendingTestSms, setIsSendingTestSms] = useState(false);
@@ -2273,6 +2279,111 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
               </div>
             </div>
 
+            {/* Interactive Telegram Student Grade Lookup Bot Status */}
+            <div className="bg-gradient-to-r from-emerald-50 via-white to-sky-50 border border-emerald-200 rounded-2xl p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-2.5">
+                <div className="p-2 rounded-xl bg-emerald-700 text-white shrink-0">
+                  <GraduationCap className="w-4 h-4" />
+                </div>
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-xs font-extrabold text-slate-900">
+                      {t('የተማሪዎች ቴሌግራም ውጤት መመልከቻ ቦት፦', 'Student Grade Lookup Telegram Bot:')}
+                    </span>
+                    {effectiveStudentBotStatus?.botUsername && (
+                      <span className="font-mono text-xs font-black text-emerald-900 bg-white px-2 py-0.5 rounded-lg border border-emerald-200">
+                        @{effectiveStudentBotStatus.botUsername}
+                      </span>
+                    )}
+                    <span
+                      className={`text-[10px] font-black px-2 py-0.5 rounded-full ${
+                        effectiveStudentBotStatus?.configured && effectiveStudentBotStatus.running
+                          ? 'bg-emerald-700 text-white'
+                          : 'bg-amber-600 text-white'
+                      }`}
+                    >
+                      {effectiveStudentBotStatus?.configured && effectiveStudentBotStatus.running
+                        ? t(`● ንቁ (${effectiveStudentBotStatus.mode})`, `● Active (${effectiveStudentBotStatus.mode})`)
+                        : t('● Bot Token ይፈልጋል', '● Pending Bot Token')}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-600">
+                    {effectiveStudentBotStatus?.configured
+                      ? t(
+                          'ተማሪዎች በቴሌግራም ቦቱ ላይ መለያ ቁጥራቸውን (ለምሳሌ፡ dep201801 ወይም deg201901) በመጻፍ የመጀመሪያ ስማቸውን በአማርኛ ወይም በእንግሊዝኛ ካረጋገጡ በኋላ የራሳቸውን ውጤት፣ GPA፣ የክፍያ ሁኔታ እና ማሳወቂያዎች በቀጥታ ማየት ይችላሉ (የውጤት መልቀቂያ ቁጥጥር ይጠበቃል)።',
+                          'Students can send their ID (e.g. dep201801 or deg201901) in Telegram and verify their Amharic or English first name to view their grades, GPA, tuition status, and notices while respecting your release locks.'
+                        )
+                      : t(
+                          'STUDENT_TELEGRAM_BOT_TOKEN (ወይም TELEGRAM_BOT_TOKEN) በSettings → Secrets ውስጥ ሲጨመር ቦቱ በራስ-ሰር ይነሳል።',
+                          'Add STUDENT_TELEGRAM_BOT_TOKEN (or TELEGRAM_BOT_TOKEN) in Settings → Secrets to activate interactive student grade lookups.'
+                        )}
+                  </p>
+                  {effectiveStudentBotStatus?.firestoreStats && (
+                    <p className="text-[10px] font-semibold text-emerald-800">
+                      {t(
+                        `📦 የተጫነ መረጃ: ${effectiveStudentBotStatus.firestoreStats.students} ተማሪዎች · ${effectiveStudentBotStatus.firestoreStats.courses} ኮርሶች · ${effectiveStudentBotStatus.firestoreStats.gradesKeys} ውጤቶች | የመልዕክት ፍተሻ: ${effectiveStudentBotStatus.pollCount ?? 0} (${effectiveStudentBotStatus.totalUpdatesProcessed ?? 0} ተስተናግደዋል)`,
+                        `📦 Loaded: ${effectiveStudentBotStatus.firestoreStats.students} students · ${effectiveStudentBotStatus.firestoreStats.courses} courses · ${effectiveStudentBotStatus.firestoreStats.gradesKeys} grade entries | Polls: ${effectiveStudentBotStatus.pollCount ?? 0} (${effectiveStudentBotStatus.totalUpdatesProcessed ?? 0} updates)`
+                      )}
+                    </p>
+                  )}
+                  {(effectiveStudentBotStatus?.lastError || effectiveStudentBotStatus?.firestoreStats?.lastFirestoreError) && (
+                    <p className="text-[10px] font-bold text-rose-700">
+                      ⚠️ {effectiveStudentBotStatus.lastError || effectiveStudentBotStatus.firestoreStats?.lastFirestoreError}
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 self-start sm:self-center">
+                {effectiveStudentBotStatus?.configured && (
+                  <button
+                    type="button"
+                    disabled={isTestingStudentBot}
+                    onClick={async () => {
+                      setIsTestingStudentBot(true);
+                      try {
+                        const res = await testTelegramStudentBot();
+                        if (res.status) setStudentBotLiveOverride(res.status);
+                        if (res.ok) {
+                          const stats = res.status.firestoreStats;
+                          showNotify?.(
+                            t(
+                              `ቦቱ በስኬት ተፈትሿል! (${stats?.students ?? 0} ተማሪዎች፣ ${stats?.gradesKeys ?? 0} ውጤቶች ተገኝተዋል${res.adminTestMessageSent ? ' · ወደ ቴሌግራም የሙከራ መልዕክት ተልኳል' : ''})`,
+                              `Bot verified! (${stats?.students ?? 0} students, ${stats?.gradesKeys ?? 0} grades loaded${res.adminTestMessageSent ? ' · test sent to Telegram' : ''})`
+                            ),
+                            'success'
+                          );
+                        } else {
+                          showNotify?.(
+                            t(`የቦቱ ፍተሻ እክል: ${res.error || 'Unknown error'}`, `Bot check error: ${res.error || 'Unknown error'}`),
+                            'error'
+                          );
+                        }
+                      } finally {
+                        setIsTestingStudentBot(false);
+                      }
+                    }}
+                    className="inline-flex items-center justify-center gap-1.5 bg-white hover:bg-emerald-50 text-emerald-900 border border-emerald-300 text-xs font-bold px-3 py-2 rounded-xl shadow-2xs cursor-pointer transition-colors whitespace-nowrap"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${isTestingStudentBot ? 'animate-spin' : ''}`} />
+                    <span>{isTestingStudentBot ? t('በመፈተሽ ላይ...', 'Checking...') : t('ቦቱን ፈትሽ', 'Check Bot')}</span>
+                  </button>
+                )}
+
+                {effectiveStudentBotStatus?.botUsername && (
+                  <a
+                    href={`https://t.me/${effectiveStudentBotStatus.botUsername}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center justify-center gap-1.5 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold px-3.5 py-2 rounded-xl shadow-xs transition-colors whitespace-nowrap"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5 text-amber-300" />
+                    <span>{t(`@${effectiveStudentBotStatus.botUsername} ክፈት`, `Open @${effectiveStudentBotStatus.botUsername}`)}</span>
+                  </a>
+                )}
+              </div>
+            </div>
+
             {(() => {
               const displayedAlerts = alertFilter === 'unread' ? unreadSecurityAlerts : securityAlerts;
               if (displayedAlerts.length === 0) {
@@ -3726,6 +3837,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
         const filteredStudents = students.filter((s) => {
           const matchesSearch =
             s.name.toLowerCase().includes(adminStudentSearch.toLowerCase()) ||
+            (s.nameEn || '').toLowerCase().includes(adminStudentSearch.toLowerCase()) ||
             s.id.toLowerCase().includes(adminStudentSearch.toLowerCase());
           const matchesProg = adminStudentProgFilter === 'ALL' || s.program === adminStudentProgFilter;
           const matchesYear = adminStudentYearFilter === 'ALL' || (s.currentStudyYear || 1) === adminStudentYearFilter;
@@ -3866,7 +3978,12 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                   <div key={s.uid} className="p-3.5 rounded-2xl border border-slate-200 bg-slate-50/70 space-y-2.5">
                     <div className="flex justify-between items-start gap-2">
                       <div className="min-w-0">
-                        <p className="font-bold text-slate-900 text-sm truncate">{s.name}</p>
+                        <p className="font-bold text-slate-900 text-sm truncate">{formatStudentName(s, lang)}</p>
+                        {s.nameEn && (
+                          <p className="text-[11px] font-medium text-slate-500 truncate">
+                            {lang === 'en' ? s.name : s.nameEn}
+                          </p>
+                        )}
                         <p className="text-[11px] font-mono text-slate-500">
                           ID: {s.id} • {formatGender(s.gender, lang)} • {formatCalendarYear(s.admissionYear || '2019', lang)}
                         </p>
@@ -3987,7 +4104,10 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                         <td className="p-2.5 font-mono text-slate-400">{idx + 1}</td>
                         <td className="p-2.5 font-mono font-bold text-slate-800 whitespace-nowrap">{s.id}</td>
                         <td className="p-2.5 sticky left-0 bg-white z-10 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.06)] whitespace-nowrap">
-                          <span className="font-bold text-slate-900 block">{s.name}</span>
+                          <span className="font-bold text-slate-900 block">{formatStudentName(s, lang)}</span>
+                          {s.nameEn && (
+                            <span className="text-[10px] text-slate-500 block">{lang === 'en' ? s.name : s.nameEn}</span>
+                          )}
                           <span className="text-[10px] text-slate-400 block">{t('የገቡበት:', 'Admitted:')} {formatCalendarYear(s.admissionYear || '2019', lang)}</span>
                           {s.email ? (
                             <span className="text-[10px] font-mono text-sky-700 block">✉️ {s.email}</span>

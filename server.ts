@@ -1,9 +1,17 @@
 import express from 'express';
 import type { Request, Response } from 'express';
+import crypto from 'node:crypto';
 import net from 'node:net';
 import path from 'node:path';
 import nodemailer from 'nodemailer';
 import dotenv from 'dotenv';
+import {
+  diagnoseAndTestTelegramStudentBot,
+  getTelegramStudentBotStatus,
+  getTelegramWebhookSecretToken,
+  handleTelegramUpdate,
+  startTelegramStudentBot
+} from './server/telegramStudentBot.ts';
 
 dotenv.config();
 
@@ -570,6 +578,13 @@ function getTelegramCredentials(): { botToken: string; chatId: string; maskedCha
   return { botToken, chatId, maskedChatId };
 }
 
+function getStudentBotToken(): string {
+  const rawStudentToken = sanitizeSecret(process.env.STUDENT_TELEGRAM_BOT_TOKEN || process.env.TELEGRAM_BOT_TOKEN)
+    .replace(/^bot(?=\d+:)/i, '')
+    .trim();
+  return isRealSecret(rawStudentToken) ? rawStudentToken : '';
+}
+
 function getTelegramProviderConfig(): {
   configured: boolean;
   provider: 'TELEGRAM' | 'NONE';
@@ -677,6 +692,59 @@ app.get('/api/security/sms-status', (_req: Request, res: Response) => {
 // API: Check server Telegram configuration status (no secret leakage)
 app.get('/api/security/telegram-status', (_req: Request, res: Response) => {
   res.json(getTelegramProviderConfig());
+});
+
+// API: Check Student Grade Lookup Telegram Bot runtime status (no token leakage)
+app.get('/api/telegram/bot-status', (_req: Request, res: Response) => {
+  res.json(getTelegramStudentBotStatus());
+});
+
+// API: Run Student Bot diagnostics, clear stale webhook if needed, verify Firestore & optionally send test message
+app.post('/api/telegram/test-bot', async (req: Request, res: Response) => {
+  const clientIp = extractClientIp(req);
+  if (!checkTestRateLimit(clientIp || 'test-student-bot', 'telegram')) {
+    res.status(429).json({
+      ok: false,
+      status: getTelegramStudentBotStatus(),
+      webhookCleared: false,
+      pendingUpdateCount: 0,
+      adminTestMessageSent: false,
+      error: 'Rate limit exceeded'
+    });
+    return;
+  }
+
+  const { chatId: adminChatId } = getTelegramCredentials();
+  const report = await diagnoseAndTestTelegramStudentBot(getStudentBotToken, adminChatId || undefined);
+  res.json(report);
+});
+
+// API: Telegram Bot Webhook receiver (authenticated via X-Telegram-Bot-Api-Secret-Token)
+app.post('/api/telegram/webhook', async (req: Request, res: Response) => {
+  const botToken = getStudentBotToken();
+  if (!botToken) {
+    res.status(404).json({ ok: false, error: 'Telegram bot not configured' });
+    return;
+  }
+
+  const expectedSecret = getTelegramWebhookSecretToken(botToken);
+  const headerSecret = String(req.headers['x-telegram-bot-api-secret-token'] || '');
+  const expectedBuf = Buffer.from(expectedSecret, 'utf8');
+  const providedBuf = Buffer.from(headerSecret, 'utf8');
+  if (
+    expectedBuf.length !== providedBuf.length ||
+    !crypto.timingSafeEqual(expectedBuf, providedBuf)
+  ) {
+    res.status(401).json({ ok: false, error: 'Unauthorized webhook signature' });
+    return;
+  }
+
+  try {
+    await handleTelegramUpdate(botToken, req.body);
+  } catch (err) {
+    console.warn('[Telegram Webhook] Error processing update:', err);
+  }
+  res.json({ ok: true });
 });
 
 // API: Dispatch real warning email (gela.desta@gmail.com), SMS (0925701628), AND Telegram on suspicious/critical security events
@@ -1142,6 +1210,7 @@ async function startServer() {
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`Server running on http://0.0.0.0:${PORT}`);
+    void startTelegramStudentBot(getStudentBotToken);
   });
 }
 

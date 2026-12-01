@@ -34,7 +34,7 @@ import {
 } from '../types.ts';
 import { makeStudentFeePaymentId } from '../services/firebaseSync.ts';
 import { sortStudentsByAmharicName } from '../utils/amharicSort.ts';
-import { formatCalendarYear, formatProgram, formatSemester, useLanguage } from '../utils/i18n.tsx';
+import { formatCalendarYear, formatProgram, formatSemester, formatStudentName, useLanguage } from '../utils/i18n.tsx';
 
 interface FinanceManagerProps {
   students: Student[];
@@ -180,7 +180,9 @@ export const FinanceManager: React.FC<FinanceManagerProps> = ({
         if (feeProgramFilter !== 'ALL' && row.student.program !== feeProgramFilter) return false;
         if (feeStatusFilter !== 'ALL' && row.status !== feeStatusFilter) return false;
         if (q) {
-          const matchesName = row.student.name.toLowerCase().includes(q);
+          const matchesName =
+            row.student.name.toLowerCase().includes(q) ||
+            (row.student.nameEn || '').toLowerCase().includes(q);
           const matchesId = row.student.id.toLowerCase().includes(q);
           const matchesReceipt = (row.record?.receiptNumber || '').toLowerCase().includes(q);
           if (!matchesName && !matchesId && !matchesReceipt) return false;
@@ -759,7 +761,12 @@ export const FinanceManager: React.FC<FinanceManagerProps> = ({
               <div key={row.student.uid} className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs space-y-3">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <h4 className="font-bold text-slate-900 text-sm truncate">{row.student.name}</h4>
+                    <h4 className="font-bold text-slate-900 text-sm truncate">{formatStudentName(row.student, lang)}</h4>
+                    {row.student.nameEn && (
+                      <p className="text-[11px] text-slate-500 truncate">
+                        {lang === 'en' ? row.student.name : row.student.nameEn}
+                      </p>
+                    )}
                     <p className="text-[11px] font-mono text-slate-500">
                       {row.student.id} ·{' '}
                       <span className={row.student.program === 'Degree' ? 'text-indigo-700 font-bold' : 'text-emerald-700 font-bold'}>
@@ -865,7 +872,12 @@ export const FinanceManager: React.FC<FinanceManagerProps> = ({
                       <tr key={row.student.uid} className="hover:bg-slate-50/80 transition-colors">
                         <td className="p-3.5 font-mono text-slate-400 font-bold">{idx + 1}</td>
                         <td className="p-3.5">
-                          <div className="font-bold text-slate-900">{row.student.name}</div>
+                          <div className="font-bold text-slate-900">{formatStudentName(row.student, lang)}</div>
+                          {row.student.nameEn && (
+                            <div className="text-[10px] text-slate-500">
+                              {lang === 'en' ? row.student.name : row.student.nameEn}
+                            </div>
+                          )}
                           <div className="text-[11px] font-mono text-slate-500">{row.student.id}</div>
                         </td>
                         <td className="p-3.5">

@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
-import { UserRole, ProgramType, GraduationStatus, DegreeTrackType } from '../types.ts';
+import { UserRole, ProgramType, GraduationStatus, DegreeTrackType, Student } from '../types.ts';
 import type { DailyVerse } from '../data/dailyVerses.ts';
+import { transliterateAmharicNameToEnglish } from './studentIdentity.ts';
 
 export type AppLanguage = 'am' | 'en';
 
@@ -96,6 +97,17 @@ export function formatRole(role: UserRole | string, lang: AppLanguage = getCurre
     STUDENT: 'Student'
   };
   return enMap[role] || role;
+}
+
+export function formatStudentName(
+  student: Pick<Student, 'name' | 'nameEn'> | undefined,
+  lang: AppLanguage = getCurrentLanguage()
+): string {
+  if (!student) return '';
+  if (lang === 'en') {
+    return (student.nameEn && student.nameEn.trim()) || transliterateAmharicNameToEnglish(student.name) || student.name;
+  }
+  return student.name;
 }
 
 export function formatProgram(program: ProgramType | string | undefined, lang: AppLanguage = getCurrentLanguage()): string {

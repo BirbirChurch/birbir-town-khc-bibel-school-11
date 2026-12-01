@@ -14,7 +14,8 @@ import {
   formatYearLevel,
   formatCalendarYear,
   formatCourseTitle,
-  formatSchedule
+  formatSchedule,
+  formatStudentName
 } from '../utils/i18n.tsx';
 
 interface TranscriptModalProps {
@@ -457,7 +458,12 @@ export const TranscriptModal: React.FC<TranscriptModalProps> = ({
               <div className="space-y-1.5">
                 <p>
                   <span className="text-slate-500 font-normal">{t('የተማሪው ሙሉ ስም:', 'Student Full Name:')}</span>{' '}
-                  <span className="font-extrabold text-slate-950 text-sm">{student.name}</span>
+                  <span className="font-extrabold text-slate-950 text-sm">{formatStudentName(student, lang)}</span>
+                  {student.nameEn && (
+                    <span className="block text-[11px] font-semibold text-slate-600 mt-0.5">
+                      {lang === 'en' ? student.name : student.nameEn}
+                    </span>
+                  )}
                 </p>
                 <p>
                   <span className="text-slate-500 font-normal">{t('የመለያ ኮድ (ID No):', 'Student ID No:')}</span>{' '}

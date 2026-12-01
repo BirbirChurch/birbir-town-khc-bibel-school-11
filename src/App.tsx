@@ -34,6 +34,7 @@ import {
   generateStudentPasskey
 } from './data/initialData.ts';
 import { sortStudentsByAmharicName } from './utils/amharicSort.ts';
+import { normalizeStudentIdentityRecord } from './utils/studentIdentity.ts';
 import { ActiveSessionRecord, Course, CurrentUser, FailedLoginAlert, FailedLoginReason, BlockedBrowserRecord, FinancialLedgerEntry, GradeBreakdown, OfficialSignaturesConfig, SchoolAnnouncement, SemesterReleaseConfig, Student, StudentFeePayment, SystemNotification, TeacherProfile, UserRole } from './types.ts';
 import { useLanguage, formatRole, formatCourseTitle, formatProgram } from './utils/i18n.tsx';
 import { Ban, Globe } from 'lucide-react';
@@ -43,6 +44,7 @@ import {
   fetchAdminEmailStatus,
   fetchAdminSmsStatus,
   fetchAdminTelegramStatus,
+  fetchTelegramStudentBotStatus,
   dispatchAdminSecurityEmailNotification,
   sendAdminTestEmail,
   sendAdminTestSms,
@@ -53,7 +55,8 @@ import {
   ClientContextInfo,
   EmailProviderStatus,
   SmsProviderStatus,
-  TelegramProviderStatus
+  TelegramProviderStatus,
+  TelegramStudentBotStatus
 } from './utils/clientContext.ts';
 import {
   buildSingleCourseAssignmentEmail,
@@ -223,15 +226,40 @@ function mergeCoursesWithPreloaded(incomingCourses: Course[]): Course[] {
 }
 
 
+const PRELOADED_STUDENTS_BY_UID = new Map<string, Student>(
+  PRELOADED_STUDENTS.map((ps) => [ps.uid, ps])
+);
+
 function mergeStudentsWithPreloaded(incomingStudents: Student[]): Student[] {
   if (!Array.isArray(incomingStudents)) return sortStudentsByAmharicName(PRELOADED_STUDENTS);
-  const merged = [...incomingStudents];
+  const byUid = new Map<string, Student>();
+  incomingStudents.forEach((raw) => {
+    if (!raw || !raw.uid) return;
+    const normalized = normalizeStudentIdentityRecord(raw, PRELOADED_STUDENTS_BY_UID);
+    byUid.set(normalized.uid, normalized);
+  });
   PRELOADED_STUDENTS.forEach((ps) => {
-    if (!merged.some((s) => s.uid === ps.uid || (s.id === ps.id && s.program === ps.program))) {
-      merged.push(ps);
+    const existing = byUid.get(ps.uid);
+    if (!existing) {
+      const sameIdAndProg = Array.from(byUid.values()).some(
+        (s) => s.id === ps.id && s.program === ps.program
+      );
+      if (!sameIdAndProg) {
+        byUid.set(ps.uid, ps);
+      }
     }
   });
-  return sortStudentsByAmharicName(merged);
+  return sortStudentsByAmharicName(Array.from(byUid.values()));
+}
+
+function didStudentRosterUpgrade(rawStudents: Student[], mergedStudents: Student[]): boolean {
+  if (mergedStudents.length > rawStudents.length) return true;
+  const rawByUid = new Map(rawStudents.map((s) => [s.uid, s]));
+  return mergedStudents.some((ms) => {
+    const raw = rawByUid.get(ms.uid);
+    if (!raw) return true;
+    return raw.id !== ms.id || (ms.nameEn && raw.nameEn !== ms.nameEn);
+  });
 }
 
 function mergeGradesWithPreloaded(incomingGrades: Record<string, GradeBreakdown>): Record<string, GradeBreakdown> {
@@ -597,6 +625,12 @@ export default function App() {
     maskedChatId: ''
   });
 
+  const [telegramBotStatus, setTelegramBotStatus] = useState<TelegramStudentBotStatus>({
+    configured: false,
+    running: false,
+    mode: 'NONE'
+  });
+
   const [myBrowserBlockRecord, setMyBrowserBlockRecord] = useState<BlockedBrowserRecord | null>(() => {
     try {
       const stored = localStorage.getItem('bk_my_browser_blocked');
@@ -677,6 +711,18 @@ export default function App() {
     try {
       localStorage.setItem('bk_individual_grade_release', JSON.stringify(individualGradeRelease));
     } catch (_) {}
+    if (!isInitialSyncDoneRef.current || isRemoteUpdateRef.current) return;
+    syncMetaToFirestore({
+      systemLocked,
+      gradePublished,
+      semesterRelease,
+      individualGradeRelease,
+      currentYear,
+      currentSemester,
+      availableYears,
+      teachers,
+      autoBlockThreshold
+    });
   }, [individualGradeRelease]);
 
   const handleSetIndividualRelease = (studentUid: string, released: boolean) => {
@@ -857,6 +903,9 @@ export default function App() {
             if (m.semesterRelease) {
               setSemesterRelease((prev) => ({ ...prev, ...m.semesterRelease }));
             }
+            if (m.individualGradeRelease) {
+              setIndividualGradeRelease(m.individualGradeRelease);
+            }
             if (m.currentYear) setCurrentYear(m.currentYear);
             if (m.currentSemester) setCurrentSemester(m.currentSemester);
             if (m.availableYears) setAvailableYears(m.availableYears);
@@ -868,7 +917,7 @@ export default function App() {
             isRemoteUpdateRef.current = true;
             const merged = mergeStudentsWithPreloaded(newStudents);
             setStudents(merged);
-            if (canAutoBootstrapRemote && merged.length > newStudents.length) {
+            if (canAutoBootstrapRemote && didStudentRosterUpgrade(newStudents, merged)) {
               syncStudentsToFirestore(merged);
             }
             setTimeout(() => { isRemoteUpdateRef.current = false; }, 300);
@@ -934,7 +983,7 @@ export default function App() {
           if (remoteState.students) {
             const merged = mergeStudentsWithPreloaded(remoteState.students);
             setStudents(merged);
-            if (canAutoBootstrapRemote && merged.length > remoteState.students.length) {
+            if (canAutoBootstrapRemote && didStudentRosterUpgrade(remoteState.students, merged)) {
               syncStudentsToFirestore(merged);
             }
           }
@@ -959,6 +1008,12 @@ export default function App() {
             setSemesterRelease((prev) => ({ ...prev, ...remoteState.semesterRelease }));
             try {
               localStorage.setItem('bk_semester_release', JSON.stringify(remoteState.semesterRelease));
+            } catch (_) {}
+          }
+          if (remoteState.individualGradeRelease) {
+            setIndividualGradeRelease(remoteState.individualGradeRelease);
+            try {
+              localStorage.setItem('bk_individual_grade_release', JSON.stringify(remoteState.individualGradeRelease));
             } catch (_) {}
           }
           if (remoteState.currentYear) setCurrentYear(remoteState.currentYear);
@@ -995,6 +1050,7 @@ export default function App() {
               systemLocked,
               gradePublished,
               semesterRelease,
+              individualGradeRelease,
               currentYear,
               currentSemester,
               availableYears,
@@ -1055,6 +1111,7 @@ export default function App() {
         systemLocked,
         gradePublished,
         semesterRelease,
+        individualGradeRelease,
         currentYear,
         currentSemester,
         availableYears,
@@ -1111,6 +1168,12 @@ export default function App() {
         if (remoteState.availableYears) setAvailableYears(remoteState.availableYears);
         if (typeof remoteState.systemLocked === 'boolean') setSystemLocked(remoteState.systemLocked);
         if (typeof remoteState.gradePublished === 'boolean') setGradePublished(remoteState.gradePublished);
+        if (remoteState.semesterRelease) {
+          setSemesterRelease((prev) => ({ ...prev, ...remoteState.semesterRelease }));
+        }
+        if (remoteState.individualGradeRelease) {
+          setIndividualGradeRelease(remoteState.individualGradeRelease);
+        }
         if (remoteState.currentYear) setCurrentYear(remoteState.currentYear);
         if (remoteState.currentSemester) setCurrentSemester(remoteState.currentSemester);
         if (remoteState.churchLogo) {
@@ -1353,6 +1416,7 @@ export default function App() {
       systemLocked,
       gradePublished,
       semesterRelease,
+      individualGradeRelease,
       currentYear,
       currentSemester,
       availableYears,
@@ -1370,6 +1434,7 @@ export default function App() {
       systemLocked,
       gradePublished,
       semesterRelease,
+      individualGradeRelease,
       currentYear,
       currentSemester,
       availableYears,
@@ -1440,12 +1505,15 @@ export default function App() {
     } catch (_) {}
   }, [autoBlockThreshold]);
 
-  // Pre-warm device/location context on mount
+  // Pre-warm device/location context & Telegram student bot info on mount
   useEffect(() => {
     resolveClientContext()
       .then((ctx) => {
         clientContextRef.current = ctx;
       })
+      .catch(() => {});
+    fetchTelegramStudentBotStatus()
+      .then(setTelegramBotStatus)
       .catch(() => {});
   }, []);
 
@@ -1763,6 +1831,7 @@ export default function App() {
     fetchAdminEmailStatus().then(setEmailProviderStatus).catch(() => {});
     fetchAdminSmsStatus().then(setSmsProviderStatus).catch(() => {});
     fetchAdminTelegramStatus().then(setTelegramProviderStatus).catch(() => {});
+    fetchTelegramStudentBotStatus().then(setTelegramBotStatus).catch(() => {});
 
     // Immediate notice on Admin login if unread alerts already exist locally
     const unreadLocal = securityAlerts.filter((a) => !a.read);
@@ -2832,8 +2901,9 @@ export default function App() {
       }
       if (payload.students) {
         payload.students.forEach((s) => {
-          if (!nextStudents.some((ex) => ex.uid === s.uid || ex.id === s.id)) {
-            nextStudents.push(s);
+          const normS = normalizeStudentIdentityRecord(s, PRELOADED_STUDENTS_BY_UID);
+          if (!nextStudents.some((ex) => ex.uid === normS.uid || (ex.id === normS.id && ex.program === normS.program))) {
+            nextStudents.push(normS);
           }
         });
         nextStudents = sortStudentsByAmharicName(nextStudents);
@@ -3130,6 +3200,7 @@ export default function App() {
             isTestingFirebase={isTestingFirebase}
             onOpenFirebaseModal={() => setIsFirebaseModalOpen(true)}
             churchLogo={churchLogo}
+            telegramBotStatus={telegramBotStatus}
           />
         ) : (
           <>
@@ -3248,6 +3319,7 @@ export default function App() {
                 onSaveAnnouncement={handleSaveAnnouncement}
                 onDeleteAnnouncement={handleDeleteAnnouncement}
                 adminDisplayName={currentUser.name}
+                telegramBotStatus={telegramBotStatus}
               />
             )}
 
@@ -3410,6 +3482,7 @@ export default function App() {
                 churchLogo={churchLogo}
                 feePayments={feePayments}
                 announcements={announcements}
+                telegramBotStatus={telegramBotStatus}
                 onOpenTranscript={(year, sem) => {
                   setTranscriptYear(year || '');
                   setTranscriptSemester(sem || '');

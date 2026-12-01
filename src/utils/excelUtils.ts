@@ -8,12 +8,14 @@ import {
   getCriterionScore,
   getEffectiveGradeValues,
   getGradeKey,
+  is2018DiplomaEntrant,
   rankStudentsByPerformance,
   resolveGradeBreakdown
 } from './gradeCalculations.ts';
 import {
   getCurrentLanguage,
   tr,
+  formatStudentName,
   formatCourseTitle,
   formatProgram,
   formatGender,
@@ -1701,7 +1703,7 @@ export function exportMasterSemesterGradeSheetToExcel(
       }
 
       const studyYearLabel = formatYearLevel(student.currentStudyYear || 1, lang);
-      const isCandidate = student.graduationStatus === 'CANDIDATE' || student.admissionYear === '2018' || student.id.startsWith('2018');
+      const isCandidate = student.graduationStatus === 'CANDIDATE' || is2018DiplomaEntrant(student);
       const isGraduated = student.graduationStatus === 'GRADUATED';
       const gradLabel = isGraduated
         ? formatGradStatus('GRADUATED', lang)
@@ -1712,7 +1714,7 @@ export function exportMasterSemesterGradeSheetToExcel(
       const row: any[] = [
         idx + 1,
         student.id,
-        student.name,
+        formatStudentName(student, lang),
         student.gender ? formatGender(student.gender, lang) : '—',
         studyYearLabel
       ];

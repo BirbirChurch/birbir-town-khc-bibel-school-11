@@ -25,15 +25,19 @@ import {
   Megaphone,
   Pin,
   ChevronDown,
-  ChevronUp
+  ChevronUp,
+  Send,
+  ExternalLink
 } from 'lucide-react';
 import { AnnouncementCategory, Course, getDefaultSemesterFee, GradeBreakdown, OfficialSignaturesConfig, SchoolAnnouncement, SemesterReleaseConfig, Student, StudentFeePayment } from '../types.ts';
+import { TelegramStudentBotStatus } from '../utils/clientContext.ts';
 import { makeStudentFeePaymentId } from '../services/firebaseSync.ts';
 import {
   calculateStudentGPA,
   getCourseAssessmentItems,
   getEffectiveGradeValues,
   is2018CandidateStudent,
+  is2018DiplomaEntrant as checkIs2018DiplomaEntrant,
   normalizeCourseAliasId,
   resolveGradeBreakdown
 } from '../utils/gradeCalculations.ts';
@@ -42,6 +46,7 @@ import { DIPLOMA_CURRICULUM, getCurriculumForStudent, loadHistorical2018Courses,
 import { OFFICIAL_GRADING_SCALE } from '../data/initialData.ts';
 import {
   useLanguage,
+  formatStudentName,
   formatProgram,
   formatGender,
   formatGradeDesc,
@@ -74,6 +79,7 @@ interface StudentPortalProps {
   churchLogo?: string;
   feePayments?: StudentFeePayment[];
   announcements?: SchoolAnnouncement[];
+  telegramBotStatus?: TelegramStudentBotStatus;
   onOpenTranscript: (year?: string, sem?: string) => void;
 }
 
@@ -99,6 +105,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   churchLogo,
   feePayments = [],
   announcements = [],
+  telegramBotStatus,
   onOpenTranscript
 }) => {
   const { lang, t } = useLanguage();
@@ -139,6 +146,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
       if (!q) return true;
       return (
         s.name.toLowerCase().includes(q) ||
+        (s.nameEn && s.nameEn.toLowerCase().includes(q)) ||
         s.id.toLowerCase().includes(q) ||
         (s.program === 'Diploma' ? 'ዲፕሎማ diploma' : 'ድግሪ degree').includes(q)
       );
@@ -168,7 +176,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
         allStudents.find(
           (s) =>
             s.program === program &&
-            (!q || s.name.toLowerCase().includes(q) || s.id.toLowerCase().includes(q))
+            (!q || s.name.toLowerCase().includes(q) || (s.nameEn && s.nameEn.toLowerCase().includes(q)) || s.id.toLowerCase().includes(q))
         ) || allStudents.find((s) => s.program === program);
       if (firstMatch) onSelectStudent(firstMatch.uid);
     }
@@ -182,12 +190,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   ) === true;
 
   // 10 Diploma students admitted in 2018 (በዚህ ዓመት ተመራቂ የሆኑ 10 ተማሪዎች)
-  const is2018DiplomaEntrant =
-    student.program === 'Diploma' &&
-    (student.admissionYear === '2018' ||
-      (student.id && student.id.startsWith('2018')) ||
-      student.currentStudyYear === 2 ||
-      student.graduationStatus === 'CANDIDATE');
+  const is2018DiplomaEntrant = checkIs2018DiplomaEntrant(student);
 
   // Available tabs defined strictly according to college regulations
   // Graduating students: 2018 Sem 1, 2018 Sem 2, 2019 Sem 1, 2019 Sem 2, and Combined 4-Sem Transcript
@@ -589,13 +592,13 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                   <>
                     {!filteredAdminStudents.some((s) => s.uid === student.uid) && (
                       <option value={student.uid}>
-                        {student.name} ({student.id}) — {formatProgram(student.program, lang)}
+                        {formatStudentName(student, lang)} ({student.id}) — {formatProgram(student.program, lang)}
                       </option>
                     )}
                     {filteredAdminStudents.map((s, idx) => (
                       <option key={s.uid} value={s.uid}>
-                        {idx + 1}. {s.name} ({s.id}) — {formatProgram(s.program, lang)}
-                        {s.program === 'Diploma' && (s.admissionYear === '2018' || s.id.startsWith('2018') || s.graduationStatus === 'CANDIDATE')
+                        {idx + 1}. {formatStudentName(s, lang)} ({s.id}) — {formatProgram(s.program, lang)}
+                        {checkIs2018DiplomaEntrant(s)
                           ? t(' [2018 ተመራቂ]', ' [2018 Candidate]')
                           : ''}
                       </option>
@@ -658,9 +661,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                   {filteredAdminStudents.map((s, idx) => {
                     const isSelected = s.uid === student.uid;
                     const sPhoto = photos ? photos[s.uid] : undefined;
-                    const isCandidate =
-                      s.program === 'Diploma' &&
-                      (s.admissionYear === '2018' || s.id.startsWith('2018') || s.currentStudyYear === 2 || s.graduationStatus === 'CANDIDATE');
+                    const isCandidate = checkIs2018DiplomaEntrant(s);
                     return (
                       <button
                         key={s.uid}
@@ -685,7 +686,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                         </div>
                         <div className="min-w-0 flex-1">
                           <p className="text-xs font-bold truncate">
-                            {idx + 1}. {s.name}
+                            {idx + 1}. {formatStudentName(s, lang)}
                           </p>
                           <div className="flex flex-wrap items-center gap-1.5 mt-0.5 text-[10px]">
                             <span className={`font-mono font-bold ${isSelected ? 'text-slate-800' : 'text-emerald-200'}`}>
@@ -735,7 +736,16 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
           </div>
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-              <h2 className="text-lg sm:text-2xl font-bold text-slate-800 break-words">{student.name}</h2>
+              <div>
+                <h2 className="text-lg sm:text-2xl font-bold text-slate-800 break-words">
+                  {formatStudentName(student, lang)}
+                </h2>
+                {student.nameEn && (
+                  <p className="text-xs text-slate-500 font-semibold">
+                    {lang === 'en' ? student.name : student.nameEn}
+                  </p>
+                )}
+              </div>
               <span
                 className={`px-2 py-0.5 rounded-full text-[10px] sm:text-[11px] font-bold ${
                   student.program === 'Degree'
@@ -863,6 +873,37 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Direct Telegram Grade Lookup Bot Link */}
+      {telegramBotStatus?.configured && telegramBotStatus.botUsername && (
+        <div className="rounded-2xl border border-sky-200 bg-gradient-to-r from-sky-50 via-white to-emerald-50/70 p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs">
+          <div className="flex items-start sm:items-center gap-3">
+            <div className="p-2 rounded-xl bg-sky-600 text-white shrink-0">
+              <Send className="w-4 h-4" />
+            </div>
+            <div className="text-xs space-y-0.5">
+              <p className="font-extrabold text-slate-900">
+                {t('ውጤትዎን በቴሌግራም በቀጥታ ይመልከቱ', 'Check Your Grades Directly on Telegram')}
+              </p>
+              <p className="text-[11px] text-slate-600">
+                {t(
+                  `በቴሌግራም @${telegramBotStatus.botUsername} ላይ መለያ ቁጥርዎን (${student.id}) ይጻፉ፤ ከዚያም የመጀመሪያ ስምዎን (${student.name.split(/\s+/)[0]} ወይም ${(student.nameEn || '').split(/\s+/)[0] || 'English'}) ያረጋግጡ።`,
+                  `Open @${telegramBotStatus.botUsername} on Telegram, type your ID (${student.id}), and enter your first name (${(student.nameEn || student.name).split(/\s+/)[0]}) to view your grades.`
+                )}
+              </p>
+            </div>
+          </div>
+          <a
+            href={`https://t.me/${telegramBotStatus.botUsername}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="min-h-[40px] inline-flex items-center justify-center gap-1.5 bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold px-3.5 py-2 rounded-xl shadow-xs transition-colors whitespace-nowrap self-start sm:self-center"
+          >
+            <ExternalLink className="w-3.5 h-3.5 text-amber-200" />
+            <span>{t(`በቴሌግራም ክፈት (@${telegramBotStatus.botUsername})`, `Open @${telegramBotStatus.botUsername}`)}</span>
+          </a>
+        </div>
+      )}
 
       {/* Official School Notice Board (Registration Period, Tuition Payment Period, Class Start, General) */}
       {visibleAnnouncements.length > 0 && (

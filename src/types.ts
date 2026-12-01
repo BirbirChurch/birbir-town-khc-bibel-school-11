@@ -17,8 +17,9 @@ export type GraduationStatus = 'ACTIVE' | 'CANDIDATE' | 'GRADUATED';
 
 export interface Student {
   uid: string; // Unique identifier (e.g. 'dip_201901', 'deg_201901')
-  id: string;  // Official Student ID
+  id: string;  // Official Student ID prefixed by program (e.g. 'dep201901', 'deg201901')
   name: string;
+  nameEn?: string; // English full name
   gender: 'ወንድ' | 'ሴት';
   program: ProgramType;
   phone?: string;

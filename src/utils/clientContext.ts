@@ -394,6 +394,77 @@ export async function fetchAdminTelegramStatus(): Promise<TelegramProviderStatus
   };
 }
 
+export interface TelegramStudentBotStatus {
+  configured: boolean;
+  running: boolean;
+  mode: 'POLLING' | 'WEBHOOK' | 'NONE';
+  botUsername?: string;
+  botFirstName?: string;
+  botLink?: string;
+  lastError?: string;
+  pollCount?: number;
+  lastPollAt?: string;
+  lastUpdateAt?: string;
+  totalUpdatesProcessed?: number;
+  lastReplyAt?: string;
+  lastReplyOk?: boolean;
+  firestoreStats?: {
+    students: number;
+    courses: number;
+    gradesKeys: number;
+    announcements: number;
+    feePayments: number;
+    lastLoadedAt?: string;
+    lastFirestoreError?: string;
+  };
+}
+
+export interface TelegramStudentBotTestResponse {
+  ok: boolean;
+  status: TelegramStudentBotStatus;
+  webhookCleared: boolean;
+  pendingUpdateCount: number;
+  adminTestMessageSent: boolean;
+  error?: string;
+}
+
+export async function fetchTelegramStudentBotStatus(): Promise<TelegramStudentBotStatus> {
+  try {
+    const resp = await fetch('/api/telegram/bot-status', {
+      method: 'GET',
+      signal: AbortSignal.timeout(4000)
+    });
+    if (resp.ok) {
+      return (await resp.json()) as TelegramStudentBotStatus;
+    }
+  } catch (_) {}
+  return {
+    configured: false,
+    running: false,
+    mode: 'NONE'
+  };
+}
+
+export async function testTelegramStudentBot(): Promise<TelegramStudentBotTestResponse> {
+  try {
+    const resp = await fetch('/api/telegram/test-bot', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: AbortSignal.timeout(18000)
+    });
+    return (await resp.json()) as TelegramStudentBotTestResponse;
+  } catch (err: unknown) {
+    return {
+      ok: false,
+      status: { configured: false, running: false, mode: 'NONE' },
+      webhookCleared: false,
+      pendingUpdateCount: 0,
+      adminTestMessageSent: false,
+      error: err instanceof Error ? err.message : 'Network error'
+    };
+  }
+}
+
 export async function sendAdminTestTelegram(): Promise<TelegramDispatchResponse> {
   try {
     const resp = await fetch('/api/security/test-telegram', {

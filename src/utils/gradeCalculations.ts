@@ -1,5 +1,6 @@
 import { OFFICIAL_GRADING_SCALE } from '../data/initialData.ts';
 import { AssessmentCriterionItem, Course, CourseAssessmentConfig, GradeBreakdown, GradeDetail, Student } from '../types.ts';
+import { stripProgramPrefixFromId } from './studentIdentity.ts';
 
 export const DEFAULT_ASSESSMENT_ITEMS: AssessmentCriterionItem[] = [
   { id: 'p1', label: 'ክፍል 1', max: 20 },
@@ -234,25 +235,31 @@ export function resolveGradeBreakdown(
     }
   }
 
-  // 2. Next check strict official student ID matches (only if distinct UID key was not found)
+  // 2. Next check strict official student ID matches (plus stripped numeric ID fallback for legacy records)
   if (cleanId) {
-    for (let i = 0; i < courseCandidates.length; i++) {
-      const cCandidate = courseCandidates[i];
-      const keyWithId = getGradeKey(cleanId, cCandidate, year, semester);
-      const v2 = gradesRecord[keyWithId];
-      if (v2 && getEffectiveGradeValues(v2).hasAny) {
-        cache.resolved.set(cacheKey, v2);
-        return v2;
-      }
-    }
+    const bareId = stripProgramPrefixFromId(cleanId);
+    const idCandidates = bareId && bareId !== cleanId ? [cleanId, bareId] : [cleanId];
 
-    for (let i = 0; i < courseCandidates.length; i++) {
-      const cCandidate = courseCandidates[i];
-      const directKeyId = `${cleanId}_${cCandidate}`;
-      const v4 = gradesRecord[directKeyId];
-      if (v4 && getEffectiveGradeValues(v4).hasAny) {
-        cache.resolved.set(cacheKey, v4);
-        return v4;
+    for (let idIdx = 0; idIdx < idCandidates.length; idIdx++) {
+      const targetId = idCandidates[idIdx];
+      for (let i = 0; i < courseCandidates.length; i++) {
+        const cCandidate = courseCandidates[i];
+        const keyWithId = getGradeKey(targetId, cCandidate, year, semester);
+        const v2 = gradesRecord[keyWithId];
+        if (v2 && getEffectiveGradeValues(v2).hasAny) {
+          cache.resolved.set(cacheKey, v2);
+          return v2;
+        }
+      }
+
+      for (let i = 0; i < courseCandidates.length; i++) {
+        const cCandidate = courseCandidates[i];
+        const directKeyId = `${targetId}_${cCandidate}`;
+        const v4 = gradesRecord[directKeyId];
+        if (v4 && getEffectiveGradeValues(v4).hasAny) {
+          cache.resolved.set(cacheKey, v4);
+          return v4;
+        }
       }
     }
   }
@@ -273,6 +280,7 @@ export function resolveGradeBreakdown(
 
   const lowUid = cleanUid.toLowerCase();
   const lowId = cleanId ? cleanId.toLowerCase() : '';
+  const lowBareId = cleanId ? stripProgramPrefixFromId(cleanId).toLowerCase() : '';
   const lowYear = year.trim().toLowerCase();
   const lowSem = semester.trim().toLowerCase();
 
@@ -285,6 +293,10 @@ export function resolveGradeBreakdown(
     if (lowId) {
       candidatesToTry.push(`${lowId}_${cLow}_${lowYear}_${lowSem}`);
       candidatesToTry.push(`${lowId}_${cLow}`);
+    }
+    if (lowBareId && lowBareId !== lowId) {
+      candidatesToTry.push(`${lowBareId}_${cLow}_${lowYear}_${lowSem}`);
+      candidatesToTry.push(`${lowBareId}_${cLow}`);
     }
     for (let j = 0; j < candidatesToTry.length; j++) {
       const hit = cache.byLowerKey.get(candidatesToTry[j]);
@@ -300,10 +312,11 @@ export function resolveGradeBreakdown(
 }
 
 export function is2018DiplomaEntrant(student: Student): boolean {
+  const coreId = stripProgramPrefixFromId(student.id);
   return (
     student.program === 'Diploma' &&
     (student.admissionYear === '2018' ||
-      Boolean(student.id && student.id.startsWith('2018')) ||
+      Boolean(coreId && coreId.startsWith('2018')) ||
       student.currentStudyYear === 2 ||
       student.graduationStatus === 'CANDIDATE' ||
       student.graduationStatus === 'GRADUATED')

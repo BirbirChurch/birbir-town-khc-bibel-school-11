@@ -105,6 +105,7 @@ export interface FirebaseSystemState {
   systemLocked?: boolean;
   gradePublished?: boolean;
   semesterRelease?: SemesterReleaseConfig;
+  individualGradeRelease?: Record<string, boolean>;
   currentYear?: string;
   currentSemester?: string;
   churchLogo?: string;
@@ -295,6 +296,9 @@ export async function loadInitialFromFirestore(): Promise<FirebaseSystemState | 
       if (typeof data.systemLocked === 'boolean') state.systemLocked = data.systemLocked;
       if (typeof data.gradePublished === 'boolean') state.gradePublished = data.gradePublished;
       if (data.semesterRelease) state.semesterRelease = data.semesterRelease;
+      if (data.individualGradeRelease && typeof data.individualGradeRelease === 'object') {
+        state.individualGradeRelease = data.individualGradeRelease;
+      }
       if (data.currentYear) state.currentYear = data.currentYear;
       if (data.currentSemester) state.currentSemester = data.currentSemester;
       if (Array.isArray(data.availableYears)) state.availableYears = data.availableYears;
@@ -366,6 +370,7 @@ export async function syncMetaToFirestore(meta: {
   systemLocked: boolean;
   gradePublished: boolean;
   semesterRelease?: SemesterReleaseConfig;
+  individualGradeRelease?: Record<string, boolean>;
   currentYear: string;
   currentSemester: string;
   availableYears: string[];
@@ -508,6 +513,7 @@ export async function pushAllStateToFirestore(payload: {
     systemLocked: boolean;
     gradePublished: boolean;
     semesterRelease?: SemesterReleaseConfig;
+    individualGradeRelease?: Record<string, boolean>;
     currentYear: string;
     currentSemester: string;
     availableYears: string[];
@@ -563,6 +569,7 @@ export function subscribeToSystemState(callbacks: {
     systemLocked?: boolean;
     gradePublished?: boolean;
     semesterRelease?: SemesterReleaseConfig;
+    individualGradeRelease?: Record<string, boolean>;
     currentYear?: string;
     currentSemester?: string;
     availableYears?: string[];
@@ -589,6 +596,10 @@ export function subscribeToSystemState(callbacks: {
           systemLocked: data.systemLocked,
           gradePublished: data.gradePublished,
           semesterRelease: data.semesterRelease,
+          individualGradeRelease:
+            data.individualGradeRelease && typeof data.individualGradeRelease === 'object'
+              ? data.individualGradeRelease
+              : undefined,
           currentYear: data.currentYear,
           currentSemester: data.currentSemester,
           availableYears: data.availableYears,

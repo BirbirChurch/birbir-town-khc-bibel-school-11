@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import { ProgramType, Student } from '../types.ts';
 import { sortStudentsByAmharicName } from '../utils/amharicSort.ts';
-import { useLanguage, formatProgram, formatYearLevel } from '../utils/i18n.tsx';
+import { useLanguage, formatProgram, formatYearLevel, formatStudentName } from '../utils/i18n.tsx';
 
 interface GradeReleaseManagerModalProps {
   students: Student[];
@@ -84,6 +84,7 @@ export const GradeReleaseManagerModal: React.FC<GradeReleaseManagerModalProps> =
 
       const matchesSearch =
         s.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
+        (s.nameEn || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
         s.id.toLowerCase().includes(searchTerm.toLowerCase()) ||
         s.program.toLowerCase().includes(searchTerm.toLowerCase());
 
@@ -440,7 +441,12 @@ export const GradeReleaseManagerModal: React.FC<GradeReleaseManagerModalProps> =
                               )}
                             </div>
                             <div>
-                              <span>{student.name}</span>
+                              <span className="block">{formatStudentName(student, lang)}</span>
+                              {student.nameEn && (
+                                <span className="block text-[10px] font-medium text-slate-500">
+                                  {lang === 'en' ? student.name : student.nameEn}
+                                </span>
+                              )}
                               {student.graduationStatus === 'GRADUATED' && (
                                 <span className="ml-1.5 text-[9px] bg-emerald-100 text-emerald-800 font-bold px-1.5 py-0.5 rounded border border-emerald-300">
                                   {t('🎓 የተመረቀ', '🎓 Graduated')}

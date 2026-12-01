@@ -50,7 +50,8 @@ import {
   formatDegreeTrack,
   formatTeacherDisplay,
   formatCourseTitle,
-  formatSchedule
+  formatSchedule,
+  formatStudentName
 } from '../utils/i18n.tsx';
 
 interface RegistrarPortalProps {
@@ -335,6 +336,7 @@ export const RegistrarPortal: React.FC<RegistrarPortalProps> = ({
     const list = students.filter((s) => {
       const matchesSearch =
         s.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
+        (s.nameEn || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
         s.id.toLowerCase().includes(searchTerm.toLowerCase());
       const matchesProg = programFilter === 'ALL' || s.program === programFilter;
       const matchesGender = genderFilter === 'ALL' || s.gender === genderFilter;
@@ -376,7 +378,7 @@ export const RegistrarPortal: React.FC<RegistrarPortalProps> = ({
       const statusText = formatGradStatus(s.graduationStatus || 'ACTIVE', lang);
       const aPlusCount = rankEntry ? rankEntry.stats.aPlusCount : 0;
       const rankStr = rankEntry && rankEntry.rank > 0 ? String(rankEntry.rank) : '—';
-      csv += `${idx + 1},"${s.uid}","${s.name}","${s.id}","${formatProgram(s.program, lang)}","${formatGender(s.gender || 'ወንድ', lang)}","${studyYear}","${admissionYr}","${statusText}","${s.phone || '—'}",${gpa},${aPlusCount},"${rankStr}"\n`;
+      csv += `${idx + 1},"${s.uid}","${formatStudentName(s, lang)}","${s.id}","${formatProgram(s.program, lang)}","${formatGender(s.gender || 'ወንድ', lang)}","${studyYear}","${admissionYr}","${statusText}","${s.phone || '—'}",${gpa},${aPlusCount},"${rankStr}"\n`;
     });
 
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
@@ -406,7 +408,7 @@ export const RegistrarPortal: React.FC<RegistrarPortalProps> = ({
     students.forEach((s, idx) => {
       const rankEntry = rankByUid.get(s.uid);
       const gpa = rankEntry ? rankEntry.stats.gpaStr : calculateStudentGPA(s, courses, grades, currentYear, currentSemester);
-      csv += `${idx + 1},"${s.id}","${s.name}","${formatProgram(s.program, lang)}"`;
+      csv += `${idx + 1},"${s.id}","${formatStudentName(s, lang)}","${formatProgram(s.program, lang)}"`;
 
       courses.forEach((c) => {
         if (c.program === s.program) {
@@ -766,7 +768,12 @@ export const RegistrarPortal: React.FC<RegistrarPortalProps> = ({
                             )}
                           </div>
                           <div className="min-w-0">
-                            <p className="font-bold text-slate-900 text-sm truncate">{s.name}</p>
+                            <p className="font-bold text-slate-900 text-sm truncate">{formatStudentName(s, lang)}</p>
+                            {s.nameEn && (
+                              <p className="text-[11px] font-medium text-slate-500 truncate">
+                                {lang === 'en' ? s.name : s.nameEn}
+                              </p>
+                            )}
                             <p className="text-[11px] font-mono text-slate-500">
                               ID: {s.id} • {formatGender(s.gender, lang)} • {formatCalendarYear(s.admissionYear || '2019', lang)}
                             </p>
@@ -925,7 +932,12 @@ export const RegistrarPortal: React.FC<RegistrarPortalProps> = ({
                           </td>
                           <td className="p-3 font-mono font-bold text-slate-800">{s.id}</td>
                           <td className="p-3">
-                            <span className="font-bold text-slate-900 block">{s.name}</span>
+                            <span className="font-bold text-slate-900 block">{formatStudentName(s, lang)}</span>
+                            {s.nameEn && (
+                              <span className="text-[10px] text-slate-500 block">
+                                {lang === 'en' ? s.name : s.nameEn}
+                              </span>
+                            )}
                             <span className="text-[10px] text-slate-400">
                               {t('የገቡበት:', 'Admitted:')} {formatCalendarYear(s.admissionYear || '2019', lang)}
                             </span>
@@ -1260,7 +1272,7 @@ export const RegistrarPortal: React.FC<RegistrarPortalProps> = ({
                   return (
                     <tr key={s.uid} className="hover:bg-slate-50">
                       <td className="p-2 font-mono font-bold whitespace-nowrap">{s.id}</td>
-                      <td className="p-2 font-bold text-slate-900 sticky left-0 bg-white z-10 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.06)] whitespace-nowrap">{s.name}</td>
+                      <td className="p-2 font-bold text-slate-900 sticky left-0 bg-white z-10 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.06)] whitespace-nowrap">{formatStudentName(s, lang)}</td>
                       <td className="p-2">
                         <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${
                           s.program === 'Degree' ? 'bg-indigo-100 text-indigo-800' : 'bg-emerald-100 text-emerald-800'

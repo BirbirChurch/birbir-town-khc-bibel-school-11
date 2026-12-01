@@ -2,6 +2,11 @@ import React, { useState, useEffect } from 'react';
 import { UserPlus, Edit3, X, Mail, Phone } from 'lucide-react';
 import { ProgramType, Student } from '../types.ts';
 import { useLanguage, formatProgram, formatGender, formatYearLevel } from '../utils/i18n.tsx';
+import {
+  buildCanonicalStudentUid,
+  formatProgramPrefixedStudentId,
+  transliterateAmharicNameToEnglish
+} from '../utils/studentIdentity.ts';
 
 interface StudentModalProps {
   existingUids: string[];
@@ -21,8 +26,14 @@ export const StudentModal: React.FC<StudentModalProps> = ({
   const { lang, t } = useLanguage();
   const isEdit = !!studentToEdit;
 
-  const [id, setId] = useState(studentToEdit?.id || '');
+  const [id, setId] = useState(
+    studentToEdit?.id ? formatProgramPrefixedStudentId(studentToEdit.id, studentToEdit.program) : ''
+  );
   const [name, setName] = useState(studentToEdit?.name || '');
+  const [nameEn, setNameEn] = useState(
+    studentToEdit?.nameEn || (studentToEdit?.name ? transliterateAmharicNameToEnglish(studentToEdit.name) : '')
+  );
+  const [nameEnTouched, setNameEnTouched] = useState<boolean>(Boolean(studentToEdit?.nameEn));
   const [gender, setGender] = useState<'ወንድ' | 'ሴት'>(studentToEdit?.gender || 'ወንድ');
   const [program, setProgram] = useState<ProgramType>(studentToEdit?.program || 'Degree');
   const [admissionYear, setAdmissionYear] = useState(studentToEdit?.admissionYear || '2019');
@@ -35,8 +46,10 @@ export const StudentModal: React.FC<StudentModalProps> = ({
 
   useEffect(() => {
     if (studentToEdit) {
-      setId(studentToEdit.id || '');
+      setId(formatProgramPrefixedStudentId(studentToEdit.id || '', studentToEdit.program));
       setName(studentToEdit.name || '');
+      setNameEn(studentToEdit.nameEn || transliterateAmharicNameToEnglish(studentToEdit.name || ''));
+      setNameEnTouched(Boolean(studentToEdit.nameEn));
       setGender(studentToEdit.gender || 'ወንድ');
       setProgram(studentToEdit.program || 'Degree');
       setAdmissionYear(studentToEdit.admissionYear || '2019');
@@ -51,21 +64,23 @@ export const StudentModal: React.FC<StudentModalProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const cleanId = id.trim();
+    const rawId = id.trim();
     const cleanName = name.trim();
 
-    if (!cleanId || !cleanName) {
+    if (!rawId || !cleanName) {
       showNotify(t('እባክዎ ሙሉ መረጃዎችን ያስገቡ!', 'Please fill in all required fields!'), 'error');
       return;
     }
 
-    const targetUid = isEdit ? studentToEdit.uid : `${program === 'Degree' ? 'deg' : 'dip'}_${cleanId}`;
+    const prefixedId = formatProgramPrefixedStudentId(rawId, program);
+    const cleanNameEn = nameEn.trim() || transliterateAmharicNameToEnglish(cleanName);
+    const targetUid = isEdit ? studentToEdit.uid : buildCanonicalStudentUid(prefixedId, program);
 
     if (!isEdit && existingUids.includes(targetUid)) {
       showNotify(
         t(
-          `ይህ የተማሪ መለያ ቁጥር (${cleanId}) በ${program} ፕሮግራም አስቀድሞ ተመዝግቧል!`,
-          `Student ID (${cleanId}) is already registered in the ${program} program!`
+          `ይህ የተማሪ መለያ ቁጥር (${prefixedId}) በ${program} ፕሮግራም አስቀድሞ ተመዝግቧል!`,
+          `Student ID (${prefixedId}) is already registered in the ${program} program!`
         ),
         'error'
       );
@@ -82,8 +97,9 @@ export const StudentModal: React.FC<StudentModalProps> = ({
     onSave({
       ...(studentToEdit || {}),
       uid: targetUid,
-      id: cleanId,
+      id: prefixedId,
       name: cleanName,
+      nameEn: cleanNameEn || undefined,
       gender,
       program,
       admissionYear,
@@ -104,7 +120,7 @@ export const StudentModal: React.FC<StudentModalProps> = ({
             {isEdit ? <Edit3 className="w-4.5 h-4.5 text-amber-400" /> : <UserPlus className="w-4.5 h-4.5 text-amber-400" />}
             <h3 className="font-bold text-sm">
               {isEdit
-                ? t(`የተማሪ መረጃ ማስተካከያ - ${studentToEdit.name}`, `Edit Student — ${studentToEdit.name}`)
+                ? t(`የተማሪ መረጃ ማስተካከያ - ${studentToEdit.name}`, `Edit Student — ${studentToEdit.nameEn || studentToEdit.name}`)
                 : t('አዲስ ተማሪ መመዝገቢያ (Register Student)', 'Register New Student')}
             </h3>
           </div>
@@ -121,6 +137,9 @@ export const StudentModal: React.FC<StudentModalProps> = ({
               onChange={(e) => {
                 const p = e.target.value as ProgramType;
                 setProgram(p);
+                if (id.trim()) {
+                  setId(formatProgramPrefixedStudentId(id, p));
+                }
                 if (p === 'Diploma') {
                   setDegreeTrack('2_YEAR');
                   setPriorDiploma(false);
@@ -128,8 +147,8 @@ export const StudentModal: React.FC<StudentModalProps> = ({
               }}
               className="w-full p-2.5 border rounded-xl bg-slate-50 border-slate-300 font-semibold focus:ring-2 focus:ring-emerald-700"
             >
-              <option value="Degree">{formatProgram('Degree', lang)} ({t('Degree Program', 'Bachelor of Theology')})</option>
-              <option value="Diploma">{formatProgram('Diploma', lang)} ({t('2 ዓመት / 4 ሴሚስተር', '2 Years / 4 Semesters')})</option>
+              <option value="Degree">{formatProgram('Degree', lang)} ({t('Degree Program — deg', 'Bachelor of Theology — deg')})</option>
+              <option value="Diploma">{formatProgram('Diploma', lang)} ({t('2 ዓመት — dep', '2 Years — dep')})</option>
             </select>
           </div>
 
@@ -169,25 +188,56 @@ export const StudentModal: React.FC<StudentModalProps> = ({
           )}
 
           <div>
-            <label className="block font-bold text-slate-700 mb-1">{t('የመለያ ኮድ (Student ID No)', 'Student ID No.')}</label>
+            <label className="block font-bold text-slate-700 mb-1">
+              {t('የመለያ ኮድ (Student ID No)', 'Student ID No.')}{' '}
+              <span className="font-mono text-[10px] text-emerald-700">
+                ({program === 'Degree' ? 'deg...' : 'dep...'})
+              </span>
+            </label>
             <input
               type="text"
               value={id}
               onChange={(e) => setId(e.target.value)}
-              placeholder={t('ምሳሌ: 201936', 'e.g., 201936')}
+              placeholder={program === 'Degree' ? t('ምሳሌ: deg201936', 'e.g., deg201936') : t('ምሳሌ: dep201929', 'e.g., dep201929')}
               required
               className="w-full p-2.5 border rounded-xl bg-slate-50 border-slate-300 font-mono font-bold focus:ring-2 focus:ring-emerald-700"
+            />
+            <p className="text-[10px] text-slate-500 mt-1">
+              {t(
+                `ለዲፕሎማ "dep"፣ ለድግሪ "deg" በራስ-ሰር ይጨመራል (ውጤት: ${id.trim() ? formatProgramPrefixedStudentId(id, program) : program === 'Degree' ? 'deg201936' : 'dep201929'})።`,
+                `Diploma IDs auto-prefix with "dep" and Degree IDs with "deg" (Preview: ${id.trim() ? formatProgramPrefixedStudentId(id, program) : program === 'Degree' ? 'deg201936' : 'dep201929'}).`
+              )}
+            </p>
+          </div>
+
+          <div>
+            <label className="block font-bold text-slate-700 mb-1">{t('የተማሪው ሙሉ ስም በአማርኛ (Amharic Full Name)', 'Student Full Name (Amharic)')}</label>
+            <input
+              type="text"
+              value={name}
+              onChange={(e) => {
+                const nextAm = e.target.value;
+                setName(nextAm);
+                if (!nameEnTouched) {
+                  setNameEn(transliterateAmharicNameToEnglish(nextAm));
+                }
+              }}
+              placeholder={t('የተማሪውን ሙሉ ስም በአማርኛ ይጻፉ...', 'Enter student full name in Amharic...')}
+              required
+              className="w-full p-2.5 border rounded-xl bg-slate-50 border-slate-300 focus:ring-2 focus:ring-emerald-700 font-medium text-sm"
             />
           </div>
 
           <div>
-            <label className="block font-bold text-slate-700 mb-1">{t('የተማሪው ሙሉ ስም (Student Full Name)', 'Student Full Name')}</label>
+            <label className="block font-bold text-slate-700 mb-1">{t('የተማሪው ሙሉ ስም በእንግሊዝኛ (English Full Name)', 'Student Full Name (English)')}</label>
             <input
               type="text"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder={t('የተማሪውን ሙሉ ስም የአባት ስም ጨምሮ ይጻፉ...', 'Enter student full name...')}
-              required
+              value={nameEn}
+              onChange={(e) => {
+                setNameEnTouched(true);
+                setNameEn(e.target.value);
+              }}
+              placeholder={t('ምሳሌ: Asrat Daniel', 'e.g., Asrat Daniel')}
               className="w-full p-2.5 border rounded-xl bg-slate-50 border-slate-300 focus:ring-2 focus:ring-emerald-700 font-medium text-sm"
             />
           </div>

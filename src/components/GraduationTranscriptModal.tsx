@@ -11,7 +11,8 @@ import {
   formatGender,
   formatCalendarYear,
   formatCourseTitle,
-  formatTeacherDisplay
+  formatTeacherDisplay,
+  formatStudentName
 } from '../utils/i18n.tsx';
 
 interface GraduationTranscriptModalProps {
@@ -360,7 +361,10 @@ export const GraduationTranscriptModal: React.FC<GraduationTranscriptModalProps>
 
   const handleDownloadCSV = () => {
     if (!allowPdfPrint) return;
-    let csv = `\uFEFFየተማሪ ሙሉ ስም,"${student.name}"\n`;
+    let csv = `\uFEFFየተማሪ ሙሉ ስም,"${formatStudentName(student, lang)}"\n`;
+    if (student.nameEn) {
+      csv += `Full Name (EN),"${student.nameEn}"\n`;
+    }
     csv += `የተማሪ መለያ ቁጥር,"${student.id}"\n`;
     csv += `የትምህርት ፕሮግራም,"${student.program}"\n`;
     csv += `የትምህርት መንገድ,"${student.program === 'Diploma' ? '2 ዓመት (4 ሴሚስተር)' : student.degreeTrack === '2_YEAR' ? '2 ዓመት (ቀድሞ ዲፕሎማ)' : '3 ዓመት መደበኛ'}"\n`;
@@ -574,9 +578,16 @@ export const GraduationTranscriptModal: React.FC<GraduationTranscriptModalProps>
             {/* Student Biodata & Degree Program Information Card */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs font-semibold mb-5 border-2 border-slate-300 p-3.5 rounded-xl bg-slate-50/70">
               <div className="space-y-1.5">
-                <p className="flex items-center gap-2">
-                  <span className="text-slate-500 font-normal w-32">{t('የተማሪው ሙሉ ስም:', 'Full Name:')}</span>
-                  <span className="font-extrabold text-slate-950 text-sm">{student.name}</span>
+                <p className="flex items-start gap-2">
+                  <span className="text-slate-500 font-normal w-32 shrink-0">{t('የተማሪው ሙሉ ስም:', 'Full Name:')}</span>
+                  <span>
+                    <span className="font-extrabold text-slate-950 text-sm block">{formatStudentName(student, lang)}</span>
+                    {student.nameEn && (
+                      <span className="text-[11px] font-semibold text-slate-600 block">
+                        {lang === 'en' ? student.name : student.nameEn}
+                      </span>
+                    )}
+                  </span>
                 </p>
                 <p className="flex items-center gap-2">
                   <span className="text-slate-500 font-normal w-32">{t('የተማሪ መለያ ቁጥር (ID):', 'Student ID:')}</span>

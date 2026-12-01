@@ -63,7 +63,8 @@ import {
   formatCriterionLabel,
   formatTeacherDisplay,
   formatCourseTitle,
-  formatDegreeTrack
+  formatDegreeTrack,
+  formatStudentName
 } from '../utils/i18n.tsx';
 
 interface DeanPortalProps {
@@ -508,7 +509,7 @@ export const DeanPortal: React.FC<DeanPortalProps> = ({
       const eff = getEffectiveGradeValues(g, criteria);
       const scoresCols = criteria.map((it, itIdx) => getCriterionScore(g, it.id, itIdx)).join(',');
 
-      csv += `${idx + 1},"${s.id}","${s.name}","${formatGender(s.gender, lang)}",${scoresCols},${eff.total},"${eff.letter}",${eff.points.toFixed(2)}\n`;
+      csv += `${idx + 1},"${s.id}","${formatStudentName(s, lang)}","${formatGender(s.gender, lang)}",${scoresCols},${eff.total},"${eff.letter}",${eff.points.toFixed(2)}\n`;
     });
 
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
@@ -806,7 +807,7 @@ export const DeanPortal: React.FC<DeanPortalProps> = ({
             <div>
               <p className="text-[11px] font-bold text-indigo-200 uppercase tracking-wider">{t('የድግሪ ከፍተኛ ውጤት (Rank 1)', 'Top Degree Student (Rank 1)')}</p>
               <h4 className="text-sm font-extrabold text-amber-300 mt-1 truncate max-w-[170px]">
-                {rankedDegreeAll[0]?.student.name || '—'}
+                {rankedDegreeAll[0] ? formatStudentName(rankedDegreeAll[0].student, lang) : '—'}
               </h4>
               <div className="flex items-center gap-2 mt-1 flex-wrap">
                 <p className="text-xl font-black font-mono text-white">
@@ -830,7 +831,7 @@ export const DeanPortal: React.FC<DeanPortalProps> = ({
             <div className="min-w-0">
               <p className="text-[10px] sm:text-[11px] font-bold text-emerald-200 uppercase tracking-wider truncate">{t('የዲፕሎማ 1ኛ ደረጃ', 'Top Diploma Student')}</p>
               <h4 className="text-xs sm:text-sm font-extrabold text-amber-300 mt-1 truncate">
-                {rankedDiplomaAll[0]?.student.name || '—'}
+                {rankedDiplomaAll[0] ? formatStudentName(rankedDiplomaAll[0].student, lang) : '—'}
               </h4>
               <div className="flex items-center gap-2 mt-1 flex-wrap">
                 <p className="text-lg sm:text-xl font-black font-mono text-white">
@@ -1279,7 +1280,12 @@ export const DeanPortal: React.FC<DeanPortalProps> = ({
                   <div key={s.uid} className="p-3.5 rounded-2xl border border-slate-200 bg-slate-50/70 space-y-2.5">
                     <div className="flex justify-between items-start gap-2">
                       <div className="min-w-0">
-                        <p className="font-bold text-slate-900 text-sm truncate">{s.name}</p>
+                        <p className="font-bold text-slate-900 text-sm truncate">{formatStudentName(s, lang)}</p>
+                        {s.nameEn && (
+                          <p className="text-[11px] font-medium text-slate-500 truncate">
+                            {lang === 'en' ? s.name : s.nameEn}
+                          </p>
+                        )}
                         <p className="text-[11px] font-mono text-slate-500">
                           ID: {s.id} • {formatProgram(s.program, lang)} • {formatYearLevel(s.currentStudyYear || 1, lang)}
                         </p>
@@ -1361,7 +1367,10 @@ export const DeanPortal: React.FC<DeanPortalProps> = ({
                         <td className="p-2.5 font-mono text-slate-400">{idx + 1}</td>
                         <td className="p-2.5 font-mono font-bold text-slate-800">{s.id}</td>
                         <td className="p-2.5">
-                          <span className="font-bold text-slate-900 block">{s.name}</span>
+                          <span className="font-bold text-slate-900 block">{formatStudentName(s, lang)}</span>
+                          {s.nameEn && (
+                            <span className="text-[10px] text-slate-500 block">{lang === 'en' ? s.name : s.nameEn}</span>
+                          )}
                           {s.email ? (
                             <span className="text-[10px] font-mono text-sky-700 block">✉️ {s.email}</span>
                           ) : (
@@ -1609,7 +1618,7 @@ export const DeanPortal: React.FC<DeanPortalProps> = ({
                       {entry.rank > 0 ? entry.rank : '—'}
                     </div>
                     <div className="min-w-0">
-                      <p className="text-xs font-bold text-slate-800 truncate">{entry.student.name}</p>
+                      <p className="text-xs font-bold text-slate-800 truncate">{formatStudentName(entry.student, lang)}</p>
                       <p className="text-[10px] text-slate-400 font-mono">
                         ID: {entry.student.id}
                         {entry.stats.gradedCourseCount > 0 && ` • ${t('አማካይ', 'Avg')}: ${entry.stats.averageScore.toFixed(1)}%`}
@@ -1662,7 +1671,7 @@ export const DeanPortal: React.FC<DeanPortalProps> = ({
                       {entry.rank > 0 ? entry.rank : '—'}
                     </div>
                     <div className="min-w-0">
-                      <p className="text-xs font-bold text-slate-800 truncate">{entry.student.name}</p>
+                      <p className="text-xs font-bold text-slate-800 truncate">{formatStudentName(entry.student, lang)}</p>
                       <p className="text-[10px] text-slate-400 font-mono">
                         ID: {entry.student.id}
                         {entry.stats.gradedCourseCount > 0 && ` • ${t('አማካይ', 'Avg')}: ${entry.stats.averageScore.toFixed(1)}%`}

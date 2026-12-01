@@ -1,11 +1,13 @@
 import React, { useState } from 'react';
-import { LogIn, Shield, Award, User, GraduationCap, Eye, EyeOff, Globe } from 'lucide-react';
+import { LogIn, Shield, Award, User, GraduationCap, Eye, EyeOff, Globe, Send, ExternalLink } from 'lucide-react';
 import { auth } from '../firebase.ts';
 import { CurrentUser, FailedLoginReason, ProgramType, Student, UserRole } from '../types.ts';
 import { FirebaseConnectionReport } from '../services/firebaseSync.ts';
 import { CHURCH_LOGO } from '../assets/logo.ts';
 import { DEFAULT_TEACHER_KEYS, generateTeacherKey, DEFAULT_STUDENT_PASSKEYS, generateStudentPasskey } from '../data/initialData.ts';
-import { useLanguage, formatRole } from '../utils/i18n.tsx';
+import { useLanguage, formatRole, formatStudentName } from '../utils/i18n.tsx';
+import { formatProgramPrefixedStudentId, stripProgramPrefixFromId } from '../utils/studentIdentity.ts';
+import { TelegramStudentBotStatus } from '../utils/clientContext.ts';
 
 function maskAttemptedSecret(raw: string): string {
   const s = raw.trim();
@@ -33,6 +35,7 @@ interface LoginViewProps {
   isTestingFirebase: boolean;
   onOpenFirebaseModal: () => void;
   churchLogo?: string;
+  telegramBotStatus?: TelegramStudentBotStatus;
 }
 
 export const LoginView: React.FC<LoginViewProps> = ({
@@ -43,7 +46,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
   onLogin,
   onFailedLogin,
   showNotify,
-  churchLogo
+  churchLogo,
+  telegramBotStatus
 }) => {
   const { lang, setLang, t } = useLanguage();
   const [role, setRole] = useState<UserRole>('STUDENT');
@@ -78,9 +82,15 @@ export const LoginView: React.FC<LoginViewProps> = ({
         return;
       }
 
+      const lowClean = cleanId.toLowerCase();
+      const bareClean = stripProgramPrefixFromId(cleanId).toLowerCase();
+      const prefixedForSelectedProg = formatProgramPrefixedStudentId(cleanId, studentProgram).toLowerCase();
+
       const found =
-        students.find((s) => s.id === cleanId && s.program === studentProgram) ||
-        students.find((s) => s.id === cleanId);
+        students.find((s) => s.id.toLowerCase() === lowClean) ||
+        students.find((s) => s.id.toLowerCase() === prefixedForSelectedProg && s.program === studentProgram) ||
+        students.find((s) => stripProgramPrefixFromId(s.id).toLowerCase() === bareClean && s.program === studentProgram) ||
+        students.find((s) => stripProgramPrefixFromId(s.id).toLowerCase() === bareClean);
 
       if (!found) {
         onFailedLogin?.({
@@ -99,8 +109,11 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
       const expectedPasskey =
         userPasswords[found.uid] || DEFAULT_STUDENT_PASSKEYS[found.uid] || generateStudentPasskey(found);
-      const isPasskeyMatch = password.trim() === expectedPasskey.trim();
-      const isIdMatch = password.trim() === found.id.trim();
+      const enteredPwd = password.trim();
+      const isPasskeyMatch = enteredPwd === expectedPasskey.trim();
+      const isIdMatch =
+        enteredPwd.toLowerCase() === found.id.trim().toLowerCase() ||
+        enteredPwd.toLowerCase() === stripProgramPrefixFromId(found.id).toLowerCase();
 
       if (!isPasskeyMatch && !isIdMatch) {
         onFailedLogin?.({
@@ -120,15 +133,16 @@ export const LoginView: React.FC<LoginViewProps> = ({
         return;
       }
 
+      const displayStudentName = formatStudentName(found, lang);
       onLogin({
         role: 'STUDENT',
         id: found.id,
         uid: found.uid,
-        name: found.name,
+        name: displayStudentName,
         program: found.program,
         email: cleanEmail || undefined
       });
-      showNotify(t(`እንኳን ደህና መጣህ/ሽ ${found.name}!`, `Welcome, ${found.name}!`), 'success');
+      showNotify(t(`እንኳን ደህና መጣህ/ሽ ${found.name}!`, `Welcome, ${displayStudentName}!`), 'success');
       return;
     }
 
@@ -397,7 +411,11 @@ export const LoginView: React.FC<LoginViewProps> = ({
                   type="text"
                   value={studentId}
                   onChange={(e) => setStudentId(e.target.value)}
-                  placeholder={t('የተማሪ መለያ ቁጥርዎን ያስገቡ', 'Enter your Student ID number')}
+                  placeholder={
+                    studentProgram === 'Diploma'
+                      ? t('መለያ ቁጥር (ምሳሌ፡ dep201801)', 'Student ID (e.g., dep201801)')
+                      : t('መለያ ቁጥር (ምሳሌ፡ deg201901)', 'Student ID (e.g., deg201901)')
+                  }
                   className="w-full min-h-[46px] px-3.5 py-2.5 text-base sm:text-sm rounded-xl border border-slate-300 focus:ring-2 focus:ring-emerald-700 focus:border-emerald-700 bg-slate-50 font-mono tracking-wider font-semibold"
                   required
                 />
@@ -448,6 +466,32 @@ export const LoginView: React.FC<LoginViewProps> = ({
             <LogIn className="w-4 h-4" />
             <span>{t('ወደ ሲስተሙ ግባ', 'Sign In')}</span>
           </button>
+
+          {role === 'STUDENT' && telegramBotStatus?.configured && telegramBotStatus.botUsername && (
+            <div className="rounded-2xl border border-sky-200 bg-sky-50/80 p-3 flex items-center justify-between gap-2.5">
+              <div className="flex items-start gap-2 min-w-0">
+                <Send className="w-4 h-4 text-sky-700 shrink-0 mt-0.5" />
+                <p className="text-[11px] text-slate-700 leading-snug">
+                  <span className="font-bold text-slate-900">
+                    {t('በቴሌግራም ውጤት ማየት ይቻላል፦ ', 'Telegram Grade Lookup: ')}
+                  </span>
+                  {t(
+                    `በ@${telegramBotStatus.botUsername} ላይ መለያ ቁጥርዎን (ምሳሌ፡ dep201801 ወይም deg201901) ይላኩ፤ ከዚያም የመጀመሪያ ስምዎን ያረጋግጡ።`,
+                    `Send your Student ID (e.g., dep201801 or deg201901) to @${telegramBotStatus.botUsername} and confirm your first name.`
+                  )}
+                </p>
+              </div>
+              <a
+                href={`https://t.me/${telegramBotStatus.botUsername}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 bg-sky-700 hover:bg-sky-800 text-white text-[11px] font-bold px-2.5 py-1.5 rounded-xl shrink-0 transition-colors"
+              >
+                <ExternalLink className="w-3 h-3" />
+                <span>{t('ክፈት', 'Open')}</span>
+              </a>
+            </div>
+          )}
 
         </form>
       </div>
