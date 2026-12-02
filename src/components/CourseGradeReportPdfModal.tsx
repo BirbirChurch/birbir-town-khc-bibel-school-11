@@ -19,6 +19,7 @@ import {
   getCriterionScore,
   getEffectiveGradeValues,
   getGradeKey,
+  isStudentEnrolledInCourse,
   resolveGradeBreakdown
 } from '../utils/gradeCalculations.ts';
 import { CHURCH_LOGO } from '../assets/logo.ts';
@@ -59,7 +60,7 @@ export const CourseGradeReportPdfModal: React.FC<CourseGradeReportPdfModalProps>
   autoDownload
 }) => {
   const { lang, t } = useLanguage();
-  const enrolled = students.filter((s) => s.program === course.program);
+  const enrolled = students.filter((s) => isStudentEnrolledInCourse(s, course));
   const criteria = getCourseAssessmentItems(course);
   const totalWeight = criteria.reduce((sum, it) => sum + (Number(it.max) || 0), 0);
 
@@ -390,6 +391,16 @@ export const CourseGradeReportPdfModal: React.FC<CourseGradeReportPdfModalProps>
                           </td>
                           <td className="p-2 border-r border-slate-200 font-bold text-slate-900 whitespace-nowrap student-name text-left min-w-[210px] w-auto text-xs tracking-normal overflow-visible">
                             <span className="inline-block whitespace-nowrap font-bold text-slate-900 leading-normal">{student.name}</span>
+                            {student.graduationStatus === 'DROPPED_OUT' && (
+                              <span className="ml-1.5 inline-block px-1.5 py-0.5 rounded text-[9px] font-bold bg-rose-100 text-rose-800 border border-rose-300">
+                                {t('ያቋረጠ', 'Dropped')}
+                              </span>
+                            )}
+                            {student.studyMode === 'SELECTIVE' && (
+                              <span className="ml-1.5 inline-block px-1.5 py-0.5 rounded text-[9px] font-bold bg-violet-100 text-violet-800 border border-violet-300">
+                                {t('መርጦ', 'Selective')}
+                              </span>
+                            )}
                           </td>
                           <td className="p-2 border-r border-slate-200 text-center text-slate-600 text-xs">
                             {student.gender ? formatGender(student.gender, lang) : '—'}

@@ -11,7 +11,7 @@ import {
   Sparkles
 } from 'lucide-react';
 import { Course, Student } from '../types.ts';
-import { calculateGradeDetails, getCourseAssessmentItems } from '../utils/gradeCalculations.ts';
+import { calculateGradeDetails, getCourseAssessmentItems, isStudentEnrolledInCourse } from '../utils/gradeCalculations.ts';
 import {
   parseExcelGradesFile,
   downloadCourseGradeTemplateExcel,
@@ -52,7 +52,7 @@ export const ExcelUploadModal: React.FC<ExcelUploadModalProps> = ({
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const existingCriteria = getCourseAssessmentItems(course);
-  const enrolled = students.filter((s) => s.program === course.program);
+  const enrolled = students.filter((s) => isStudentEnrolledInCourse(s, course));
   const targetStudentList = enrolled.length > 0 ? enrolled : students;
 
   const activePreviewCriteria =

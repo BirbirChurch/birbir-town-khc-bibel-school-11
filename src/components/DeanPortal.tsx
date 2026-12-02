@@ -29,12 +29,13 @@ import {
   Mail,
   Send,
   Wallet,
-  Megaphone
+  Megaphone,
+  Sparkles
 } from 'lucide-react';
 import { Course, FinancialLedgerEntry, GradeBreakdown, OfficialSignaturesConfig, ProgramType, SchoolAnnouncement, SemesterReleaseConfig, Student, StudentFeePayment, TeacherProfile } from '../types.ts';
 import { FirebaseConnectionReport } from '../services/firebaseSync.ts';
 import { sortStudentsByAmharicName } from '../utils/amharicSort.ts';
-import { calculateGradeDetails, calculateStudentGPA, getCourseAssessmentConfig, getCourseAssessmentItems, getCriterionScore, getEffectiveGradeValues, getGradeKey, rankStudentsByPerformance, RankedStudentEntry, resolveGradeBreakdown } from '../utils/gradeCalculations.ts';
+import { calculateGradeDetails, calculateStudentGPA, getCourseAssessmentConfig, getCourseAssessmentItems, getCriterionScore, getEffectiveGradeValues, getGradeKey, isStudentEnrolledInCourse, rankStudentsByPerformance, RankedStudentEntry, resolveGradeBreakdown } from '../utils/gradeCalculations.ts';
 import { getCriterionColor } from './TeacherPortal.tsx';
 import { useIsMobile } from '../utils/useIsMobile.ts';
 import { StandardGradeDesktopRow } from './GradeEntryRows.tsx';
@@ -51,6 +52,7 @@ import { TeacherProfilesManager } from './TeacherProfilesManager.tsx';
 import { SendEmailModal } from './SendEmailModal.tsx';
 import { FinanceManager } from './FinanceManager.tsx';
 import { StudentAnnouncementsManager } from './StudentAnnouncementsManager.tsx';
+import { SelectiveStudentsManager } from './SelectiveStudentsManager.tsx';
 import { SchoolEmailRecipient } from '../utils/clientContext.ts';
 import { syncGradesToFirestore } from '../services/firebaseSync.ts';
 import {
@@ -61,6 +63,7 @@ import {
   formatYearLevel,
   formatCalendarYear,
   formatCriterionLabel,
+  formatGradStatus,
   formatTeacherDisplay,
   formatCourseTitle,
   formatDegreeTrack,
@@ -94,6 +97,7 @@ interface DeanPortalProps {
   onOpenEditCourse: (course: Course) => void;
   onDeleteCourse: (courseId: string) => void;
   onOpenAddStudent: () => void;
+  onOpenAddSelectiveStudent?: () => void;
   onOpenEditStudent?: (student: Student) => void;
   onDeleteStudent: (studentUid: string) => void;
   onSaveGrades: (updatedGrades: Record<string, GradeBreakdown>) => void;
@@ -151,6 +155,7 @@ export const DeanPortal: React.FC<DeanPortalProps> = ({
   onOpenEditCourse,
   onDeleteCourse,
   onOpenAddStudent,
+  onOpenAddSelectiveStudent,
   onOpenEditStudent,
   onDeleteStudent,
   onSaveGrades,
@@ -181,7 +186,7 @@ export const DeanPortal: React.FC<DeanPortalProps> = ({
   deanDisplayName = 'Academic Dean'
 }) => {
   const { lang, t } = useLanguage();
-  const [activeTab, setActiveTab] = useState<'courses' | 'supervision' | 'transcripts' | 'teachers' | 'teacher_profiles' | 'finance' | 'announcements' | 'graduation' | 'official_signatures'>('courses');
+  const [activeTab, setActiveTab] = useState<'courses' | 'supervision' | 'transcripts' | 'selective_dropouts' | 'teachers' | 'teacher_profiles' | 'finance' | 'announcements' | 'graduation' | 'official_signatures'>('courses');
   const [emailModalRecipients, setEmailModalRecipients] = useState<SchoolEmailRecipient[] | null>(null);
   const [courseProgramFilter, setCourseProgramFilter] = useState<'ALL' | ProgramType>('ALL');
   const [newYearInput, setNewYearInput] = useState('');
@@ -207,7 +212,7 @@ export const DeanPortal: React.FC<DeanPortalProps> = ({
     if (!course) return;
     const courseYear = course.academicYear || currentYear;
     const courseSem = course.semester || currentSemester;
-    const enrolled = students.filter((s) => s.program === course.program);
+    const enrolled = students.filter((s) => isStudentEnrolledInCourse(s, course));
     const initial: Record<string, GradeBreakdown> = {};
     enrolled.forEach((s) => {
       initial[s.uid] = resolveGradeBreakdown(grades, s.uid, course.id, courseYear, courseSem, s.id);
@@ -232,14 +237,16 @@ export const DeanPortal: React.FC<DeanPortalProps> = ({
   const supervisedStudents = React.useMemo(() => {
     if (!selectedSupervisedCourse) return [];
     return sortStudentsByAmharicName(
-      students.filter((s) => s.program === selectedSupervisedCourse.program)
+      students.filter((s) => isStudentEnrolledInCourse(s, selectedSupervisedCourse))
     );
   }, [selectedSupervisedCourse, students]);
 
-  const transcriptSortedStudents = React.useMemo(
-    () => sortStudentsByAmharicName(students),
-    [students]
-  );
+  const transcriptSortedStudents = React.useMemo(() => {
+    const filtered = students.filter(
+      (s) => s.graduationStatus !== 'DROPPED_OUT' && s.studyMode !== 'SELECTIVE'
+    );
+    return sortStudentsByAmharicName(filtered);
+  }, [students]);
 
 
   const handleCreateYear = (e: React.FormEvent) => {
@@ -497,7 +504,7 @@ export const DeanPortal: React.FC<DeanPortalProps> = ({
 
   // Download course grades as CSV
   const handleDownloadCourseGrades = (course: Course) => {
-    const enrolled = students.filter((s) => s.program === course.program);
+    const enrolled = students.filter((s) => isStudentEnrolledInCourse(s, course));
     const criteria = getCourseAssessmentItems(course);
     const headers = criteria.map((it) => `"${formatCriterionLabel(it.label, lang)} (${it.max}%)"`).join(',');
     let csv = `\uFEFF${t('ተ.ቁ', 'No.')},${t('መለያ ቁጥር (ID)', 'Student ID')},${t('የተማሪ ስም', 'Student Name')},${t('ጾታ', 'Gender')},${headers},${t('ድምር (100%)', 'Total (100%)')},${t('የውጤት ፊደል', 'Grade')},${t('ነጥብ', 'Points')}\n`;
@@ -531,14 +538,14 @@ export const DeanPortal: React.FC<DeanPortalProps> = ({
   // Memoized Top Performers (ranked by GPA, breaking 4.00/equal GPA ties by most A+ course grades)
   const { rankedDegreeAll, rankedDiplomaAll, rankByUid } = React.useMemo(() => {
     const deg = rankStudentsByPerformance(
-      students.filter((s) => s.program === 'Degree'),
+      students.filter((s) => s.program === 'Degree' && s.graduationStatus !== 'DROPPED_OUT' && s.studyMode !== 'SELECTIVE'),
       courses,
       grades,
       currentYear,
       currentSemester
     );
     const dip = rankStudentsByPerformance(
-      students.filter((s) => s.program === 'Diploma'),
+      students.filter((s) => s.program === 'Diploma' && s.graduationStatus !== 'DROPPED_OUT' && s.studyMode !== 'SELECTIVE'),
       courses,
       grades,
       currentYear,
@@ -916,7 +923,26 @@ export const DeanPortal: React.FC<DeanPortalProps> = ({
           }`}
         >
           <Printer className="w-4 h-4 text-amber-600 shrink-0" />
-          <span>{t('ትራንስክሪፕት ማዘጋጃ', 'Transcripts')} ({students.length})</span>
+          <span>{t('ትራንስክሪፕት ማዘጋጃ', 'Transcripts')} ({transcriptSortedStudents.length})</span>
+        </button>
+
+        <button
+          onClick={() => setActiveTab('selective_dropouts')}
+          className={`py-2.5 px-3.5 sm:px-4 text-xs font-bold rounded-t-xl transition-all border-b-2 flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0 min-h-[44px] ${
+            activeTab === 'selective_dropouts'
+              ? 'border-violet-700 text-violet-900 bg-white shadow-xs'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
+          }`}
+        >
+          <Sparkles className="w-4 h-4 text-violet-700 shrink-0" />
+          <span>{t('ኮርስ መራጮች & ያቋረጡ', 'Selective & Dropouts')}</span>
+          {(students.filter((s) => s.studyMode === 'SELECTIVE' && s.graduationStatus !== 'DROPPED_OUT').length > 0 ||
+            students.filter((s) => s.graduationStatus === 'DROPPED_OUT').length > 0) && (
+            <span className="bg-violet-600 text-white text-[10px] font-black px-1.5 py-0.5 rounded-full">
+              {students.filter((s) => s.studyMode === 'SELECTIVE' && s.graduationStatus !== 'DROPPED_OUT').length +
+                students.filter((s) => s.graduationStatus === 'DROPPED_OUT').length}
+            </span>
+          )}
         </button>
 
         <button
@@ -1260,15 +1286,25 @@ export const DeanPortal: React.FC<DeanPortalProps> = ({
                 )}
               </p>
             </div>
-            {onOpenAddStudent && (
+            <div className="flex flex-wrap items-center gap-2">
               <button
-                onClick={onOpenAddStudent}
-                className="bg-emerald-700 hover:bg-emerald-800 text-white text-xs px-3.5 py-2.5 rounded-xl font-bold inline-flex items-center gap-1.5 cursor-pointer shadow-xs min-h-[40px] shrink-0"
+                type="button"
+                onClick={() => setActiveTab('selective_dropouts')}
+                className="bg-violet-50 hover:bg-violet-100 text-violet-900 border border-violet-200 text-xs px-3 py-2 rounded-xl font-bold inline-flex items-center gap-1.5 cursor-pointer min-h-[40px]"
               >
-                <UserPlus className="w-4 h-4" />
-                <span>{t('አዲስ ተማሪ መዝግብ', 'Register Student')}</span>
+                <Sparkles className="w-3.5 h-3.5 text-violet-700" />
+                <span>{t('ኮርስ መራጮች እና ያቋረጡ ክፍል', 'Selective & Dropouts Section')}</span>
               </button>
-            )}
+              {onOpenAddStudent && (
+                <button
+                  onClick={onOpenAddStudent}
+                  className="bg-emerald-700 hover:bg-emerald-800 text-white text-xs px-3.5 py-2.5 rounded-xl font-bold inline-flex items-center gap-1.5 cursor-pointer shadow-xs min-h-[40px] shrink-0"
+                >
+                  <UserPlus className="w-4 h-4" />
+                  <span>{t('አዲስ ተማሪ መዝግብ', 'Register Student')}</span>
+                </button>
+              )}
+            </div>
           </div>
 
           {isMobileViewport ? (
@@ -1280,7 +1316,19 @@ export const DeanPortal: React.FC<DeanPortalProps> = ({
                   <div key={s.uid} className="p-3.5 rounded-2xl border border-slate-200 bg-slate-50/70 space-y-2.5">
                     <div className="flex justify-between items-start gap-2">
                       <div className="min-w-0">
-                        <p className="font-bold text-slate-900 text-sm truncate">{formatStudentName(s, lang)}</p>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <p className="font-bold text-slate-900 text-sm truncate">{formatStudentName(s, lang)}</p>
+                          {s.graduationStatus === 'DROPPED_OUT' && (
+                            <span className="px-1.5 py-0.5 rounded-full text-[9px] font-black bg-rose-100 text-rose-800 border border-rose-300">
+                              ⚠️ {t('ያቋረጠ', 'Dropped Out')}
+                            </span>
+                          )}
+                          {s.studyMode === 'SELECTIVE' && (
+                            <span className="px-1.5 py-0.5 rounded-full text-[9px] font-black bg-violet-100 text-violet-800 border border-violet-300">
+                              🎯 {t('መርጦ', 'Selective')}
+                            </span>
+                          )}
+                        </div>
                         {s.nameEn && (
                           <p className="text-[11px] font-medium text-slate-500 truncate">
                             {lang === 'en' ? s.name : s.nameEn}
@@ -1367,7 +1415,19 @@ export const DeanPortal: React.FC<DeanPortalProps> = ({
                         <td className="p-2.5 font-mono text-slate-400">{idx + 1}</td>
                         <td className="p-2.5 font-mono font-bold text-slate-800">{s.id}</td>
                         <td className="p-2.5">
-                          <span className="font-bold text-slate-900 block">{formatStudentName(s, lang)}</span>
+                          <div className="flex flex-wrap items-center gap-1">
+                            <span className="font-bold text-slate-900">{formatStudentName(s, lang)}</span>
+                            {s.graduationStatus === 'DROPPED_OUT' && (
+                              <span className="px-1.5 py-0.5 rounded-full text-[9px] font-black bg-rose-100 text-rose-800 border border-rose-300">
+                                ⚠️ {formatGradStatus('DROPPED_OUT', lang)}
+                              </span>
+                            )}
+                            {s.studyMode === 'SELECTIVE' && (
+                              <span className="px-1.5 py-0.5 rounded-full text-[9px] font-black bg-violet-100 text-violet-800 border border-violet-300">
+                                🎯 {t('መርጦ', 'Selective')} ({s.selectedCourseIds?.length || 0})
+                              </span>
+                            )}
+                          </div>
                           {s.nameEn && (
                             <span className="text-[10px] text-slate-500 block">{lang === 'en' ? s.name : s.nameEn}</span>
                           )}
@@ -1717,6 +1777,22 @@ export const DeanPortal: React.FC<DeanPortalProps> = ({
           teachers={teachers}
         />
 
+      )}
+
+      {/* TAB: Selective Course Students & Dropouts */}
+      {activeTab === 'selective_dropouts' && (
+        <SelectiveStudentsManager
+          students={students}
+          courses={courses}
+          grades={grades}
+          currentYear={currentYear}
+          currentSemester={currentSemester}
+          onUpdateStudents={onUpdateStudents || (() => {})}
+          onOpenAddSelectiveStudent={onOpenAddSelectiveStudent}
+          onOpenEditStudent={onOpenEditStudent}
+          onSelectPrintTranscript={onSelectPrintTranscript}
+          showNotify={showNotify}
+        />
       )}
 
       {/* TAB: Student Tuition & Income/Expense Ledger */}

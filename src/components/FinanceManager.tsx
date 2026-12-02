@@ -155,7 +155,13 @@ export const FinanceManager: React.FC<FinanceManagerProps> = ({
     return map;
   }, [feePayments, feeYear, feeSemester]);
 
-  const sortedStudents = useMemo(() => sortStudentsByAmharicName(students), [students]);
+  const sortedStudents = useMemo(
+    () =>
+      sortStudentsByAmharicName(
+        students.filter((s) => s.graduationStatus !== 'DROPPED_OUT' && s.studyMode !== 'SELECTIVE')
+      ),
+    [students]
+  );
 
   const studentFeeRows = useMemo(() => {
     const q = feeSearch.trim().toLowerCase();
@@ -761,7 +767,19 @@ export const FinanceManager: React.FC<FinanceManagerProps> = ({
               <div key={row.student.uid} className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs space-y-3">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <h4 className="font-bold text-slate-900 text-sm truncate">{formatStudentName(row.student, lang)}</h4>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <h4 className="font-bold text-slate-900 text-sm truncate">{formatStudentName(row.student, lang)}</h4>
+                      {row.student.graduationStatus === 'DROPPED_OUT' && (
+                        <span className="text-[9.5px] bg-rose-100 text-rose-800 border border-rose-300 px-1.5 py-0.5 rounded font-black">
+                          {t('⚠️ ያቋረጠ', '⚠️ Dropped Out')}
+                        </span>
+                      )}
+                      {row.student.studyMode === 'SELECTIVE' && (
+                        <span className="text-[9.5px] bg-violet-100 text-violet-800 border border-violet-300 px-1.5 py-0.5 rounded font-black">
+                          {t('🎯 መርጦ', '🎯 Selective')}
+                        </span>
+                      )}
+                    </div>
                     {row.student.nameEn && (
                       <p className="text-[11px] text-slate-500 truncate">
                         {lang === 'en' ? row.student.name : row.student.nameEn}
@@ -872,7 +890,19 @@ export const FinanceManager: React.FC<FinanceManagerProps> = ({
                       <tr key={row.student.uid} className="hover:bg-slate-50/80 transition-colors">
                         <td className="p-3.5 font-mono text-slate-400 font-bold">{idx + 1}</td>
                         <td className="p-3.5">
-                          <div className="font-bold text-slate-900">{formatStudentName(row.student, lang)}</div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-bold text-slate-900">{formatStudentName(row.student, lang)}</span>
+                            {row.student.graduationStatus === 'DROPPED_OUT' && (
+                              <span className="text-[9.5px] bg-rose-100 text-rose-800 border border-rose-300 px-1.5 py-0.5 rounded font-black">
+                                {t('⚠️ ያቋረጠ', '⚠️ Dropped Out')}
+                              </span>
+                            )}
+                            {row.student.studyMode === 'SELECTIVE' && (
+                              <span className="text-[9.5px] bg-violet-100 text-violet-800 border border-violet-300 px-1.5 py-0.5 rounded font-black">
+                                {t('🎯 መርጦ', '🎯 Selective')}
+                              </span>
+                            )}
+                          </div>
                           {row.student.nameEn && (
                             <div className="text-[10px] text-slate-500">
                               {lang === 'en' ? row.student.name : row.student.nameEn}

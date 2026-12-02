@@ -35,7 +35,7 @@ import {
 } from './data/initialData.ts';
 import { sortStudentsByAmharicName } from './utils/amharicSort.ts';
 import { normalizeStudentIdentityRecord } from './utils/studentIdentity.ts';
-import { ActiveSessionRecord, Course, CurrentUser, FailedLoginAlert, FailedLoginReason, BlockedBrowserRecord, FinancialLedgerEntry, GradeBreakdown, OfficialSignaturesConfig, SchoolAnnouncement, SemesterReleaseConfig, Student, StudentFeePayment, SystemNotification, TeacherProfile, UserRole } from './types.ts';
+import { ActiveSessionRecord, Course, CurrentUser, FailedLoginAlert, FailedLoginReason, BlockedBrowserRecord, FinancialLedgerEntry, GradeBreakdown, OfficialSignaturesConfig, SchoolAnnouncement, SemesterReleaseConfig, Student, StudentFeePayment, StudentStudyMode, SystemNotification, TeacherProfile, UserRole } from './types.ts';
 import { useLanguage, formatRole, formatCourseTitle, formatProgram } from './utils/i18n.tsx';
 import { Ban, Globe } from 'lucide-react';
 import { auth } from './firebase.ts';
@@ -685,7 +685,11 @@ export default function App() {
     isOpen: false,
     course: null
   });
-  const [studentModalData, setStudentModalData] = useState<{ isOpen: boolean; student: Student | null }>({
+  const [studentModalData, setStudentModalData] = useState<{
+    isOpen: boolean;
+    student: Student | null;
+    defaultStudyMode?: StudentStudyMode;
+  }>({
     isOpen: false,
     student: null
   });
@@ -3281,6 +3285,7 @@ export default function App() {
                 onDeleteCourse={handleDeleteCourse}
                 onBatchDeleteCourses={handleBatchDeleteCourses}
                 onOpenAddStudent={() => setStudentModalData({ isOpen: true, student: null })}
+                onOpenAddSelectiveStudent={() => setStudentModalData({ isOpen: true, student: null, defaultStudyMode: 'SELECTIVE' })}
                 onOpenEditStudent={(s) => setStudentModalData({ isOpen: true, student: s })}
                 onDeleteStudent={handleDeleteStudent}
                 securityAlerts={securityAlerts}
@@ -3361,6 +3366,7 @@ export default function App() {
                 onDeleteCourse={handleDeleteCourse}
                 onBatchDeleteCourses={handleBatchDeleteCourses}
                 onOpenAddStudent={() => setStudentModalData({ isOpen: true, student: null })}
+                onOpenAddSelectiveStudent={() => setStudentModalData({ isOpen: true, student: null, defaultStudyMode: 'SELECTIVE' })}
                 onOpenEditStudent={(s) => setStudentModalData({ isOpen: true, student: s })}
                 onDeleteStudent={handleDeleteStudent}
                 onSaveGrades={handleSaveGrades}
@@ -3417,6 +3423,7 @@ export default function App() {
                 }}
                 onOpenReleaseManager={() => setIsReleaseManagerOpen(true)}
                 onOpenAddStudent={() => setStudentModalData({ isOpen: true, student: null })}
+                onOpenAddSelectiveStudent={() => setStudentModalData({ isOpen: true, student: null, defaultStudyMode: 'SELECTIVE' })}
                 onOpenEditStudent={(s) => setStudentModalData({ isOpen: true, student: s })}
                 onOpenPhotoModal={(sid) => setPhotoModalStudentUid(sid)}
                 onSelectPrintTranscript={(s) => {
@@ -3538,6 +3545,8 @@ export default function App() {
         <StudentModal
           existingUids={students.map((s) => s.uid)}
           studentToEdit={studentModalData.student}
+          courses={courses}
+          defaultStudyMode={studentModalData.defaultStudyMode}
           onClose={() => setStudentModalData({ isOpen: false, student: null })}
           onSave={handleSaveStudent}
           showNotify={showNotification}

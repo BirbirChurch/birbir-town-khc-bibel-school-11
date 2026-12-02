@@ -66,7 +66,7 @@ import { OfficialSignaturesManager } from './OfficialSignaturesManager.tsx';
 import { ExcelUploadModal } from './ExcelUploadModal.tsx';
 import { CourseGradeReportPdfModal } from './CourseGradeReportPdfModal.tsx';
 import { exportCourseGradesToExcel, exportMasterSemesterGradeSheetToExcel, ExcelApplyMeta } from '../utils/excelUtils.ts';
-import { getCourseAssessmentItems, getCriterionScore, getEffectiveGradeValues, getGradeKey, resolveGradeBreakdown } from '../utils/gradeCalculations.ts';
+import { getCourseAssessmentItems, getCriterionScore, getEffectiveGradeValues, getGradeKey, isStudentEnrolledInCourse, resolveGradeBreakdown } from '../utils/gradeCalculations.ts';
 import { getCriterionColor } from './TeacherPortal.tsx';
 import { StandardGradeDesktopRow } from './GradeEntryRows.tsx';
 import { printElementDirectly } from '../utils/pdfExport.ts';
@@ -81,6 +81,7 @@ import { TeacherProfilesManager } from './TeacherProfilesManager.tsx';
 import { SendEmailModal } from './SendEmailModal.tsx';
 import { FinanceManager } from './FinanceManager.tsx';
 import { StudentAnnouncementsManager } from './StudentAnnouncementsManager.tsx';
+import { SelectiveStudentsManager } from './SelectiveStudentsManager.tsx';
 import {
   useLanguage,
   formatProgram,
@@ -148,6 +149,7 @@ interface AdminPortalProps {
   studentPdfPrintAllowed?: boolean;
   onToggleStudentPdfPrint?: () => void;
   onOpenAddStudent?: () => void;
+  onOpenAddSelectiveStudent?: () => void;
   onOpenEditStudent?: (student: Student) => void;
   onDeleteStudent?: (studentUid: string) => void;
   onSaveCourses?: (updatedCourses: Course[]) => void;
@@ -245,6 +247,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   availableYears = ['2019', '2020', '2021', '2022', '2023', '2024', '2025', '2026', '2027', '2028', '2029', '2030'],
   onUpdateStudents,
   onOpenAddStudent,
+  onOpenAddSelectiveStudent,
   onOpenEditStudent,
   onDeleteStudent,
   onSaveCourses,
@@ -293,7 +296,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   telegramBotStatus
 }) => {
   const { lang, t } = useLanguage();
-  const [adminTab, setAdminTab] = useState<'security' | 'academic_calendar' | 'teachers' | 'teacher_profiles' | 'courses' | 'students' | 'finance' | 'announcements' | 'graduation' | 'analytics' | 'official_signatures'>('security');
+  const [adminTab, setAdminTab] = useState<'security' | 'academic_calendar' | 'teachers' | 'teacher_profiles' | 'courses' | 'students' | 'selective_dropouts' | 'finance' | 'announcements' | 'graduation' | 'analytics' | 'official_signatures'>('security');
   const [emailModalRecipients, setEmailModalRecipients] = useState<SchoolEmailRecipient[] | null>(null);
   const [alertFilter, setAlertFilter] = useState<'all' | 'unread'>('all');
   const [isTestingStudentBot, setIsTestingStudentBot] = useState(false);
@@ -424,7 +427,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     [courses, adminSelectedCourseId]
   );
   const adminEnrolledStudents = React.useMemo(
-    () => (adminSelectedCourse ? students.filter((s) => s.program === adminSelectedCourse.program) : []),
+    () => (adminSelectedCourse ? students.filter((s) => isStudentEnrolledInCourse(s, adminSelectedCourse)) : []),
     [adminSelectedCourse, students]
   );
 
@@ -1098,7 +1101,26 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
           }`}
         >
           <Users className="w-4 h-4 text-emerald-700 shrink-0" />
-          <span>{t('የተማሪዎች ማህደር', 'Student Registry')} ({students.length})</span>
+          <span>{t('የተማሪዎች ማህደር', 'Student Registry')} ({students.filter((s) => s.graduationStatus !== 'DROPPED_OUT' && s.studyMode !== 'SELECTIVE').length})</span>
+        </button>
+
+        <button
+          onClick={() => setAdminTab('selective_dropouts')}
+          className={`py-2.5 px-3.5 sm:px-4 text-xs font-bold rounded-t-xl transition-all border-b-2 flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0 min-h-[44px] ${
+            adminTab === 'selective_dropouts'
+              ? 'border-violet-700 text-violet-900 bg-white shadow-xs'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
+          }`}
+        >
+          <Sparkles className="w-4 h-4 text-violet-700 shrink-0" />
+          <span>{t('ኮርስ መራጮች & ያቋረጡ', 'Selective & Dropouts')}</span>
+          {(students.filter((s) => s.studyMode === 'SELECTIVE' && s.graduationStatus !== 'DROPPED_OUT').length > 0 ||
+            students.filter((s) => s.graduationStatus === 'DROPPED_OUT').length > 0) && (
+            <span className="bg-violet-600 text-white text-[10px] font-black px-1.5 py-0.5 rounded-full">
+              {students.filter((s) => s.studyMode === 'SELECTIVE' && s.graduationStatus !== 'DROPPED_OUT').length +
+                students.filter((s) => s.graduationStatus === 'DROPPED_OUT').length}
+            </span>
+          )}
         </button>
 
         <button
@@ -3834,14 +3856,20 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
 
       {/* TAB 3: Students & Individual Passwords */}
       {adminTab === 'students' && (() => {
-        const filteredStudents = students.filter((s) => {
+        const regularStudentsList = students.filter(
+          (s) => s.graduationStatus !== 'DROPPED_OUT' && s.studyMode !== 'SELECTIVE'
+        );
+        const filteredStudents = regularStudentsList.filter((s) => {
           const matchesSearch =
             s.name.toLowerCase().includes(adminStudentSearch.toLowerCase()) ||
             (s.nameEn || '').toLowerCase().includes(adminStudentSearch.toLowerCase()) ||
             s.id.toLowerCase().includes(adminStudentSearch.toLowerCase());
           const matchesProg = adminStudentProgFilter === 'ALL' || s.program === adminStudentProgFilter;
           const matchesYear = adminStudentYearFilter === 'ALL' || (s.currentStudyYear || 1) === adminStudentYearFilter;
-          const matchesStatus = adminStudentStatusFilter === 'ALL' || (s.graduationStatus || 'ACTIVE') === adminStudentStatusFilter;
+          const matchesStatus =
+            adminStudentStatusFilter === 'ALL'
+              ? true
+              : (s.graduationStatus || 'ACTIVE') === adminStudentStatusFilter;
           return matchesSearch && matchesProg && matchesYear && matchesStatus;
         });
 
@@ -3854,7 +3882,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
               <div>
                 <h3 className="text-sm sm:text-base font-bold text-slate-800 flex items-center gap-2">
                   <Users className="w-5 h-5 text-emerald-700 shrink-0" />
-                  <span>{t(`የተማሪዎች ማህደር፣ ደረጃ፣ ውጤት እና ቁልፎች (${students.length})`, `Student Directory, Level, Grades & Passkeys (${students.length})`)}</span>
+                  <span>{t(`የተማሪዎች ማህደር፣ ደረጃ፣ ውጤት እና ቁልፎች (${regularStudentsList.length})`, `Student Directory, Level, Grades & Passkeys (${regularStudentsList.length})`)}</span>
                 </h3>
                 <p className="text-xs text-slate-500">
                   {t(
@@ -3916,7 +3944,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 </button>
 
                 <span className="text-xs bg-slate-100 text-slate-700 px-3 py-2 rounded-xl font-bold">
-                  {t('የተጣሩ:', 'Filtered:')} {sortedFilteredStudents.length} / {students.length}
+                  {t('የተጣሩ:', 'Filtered:')} {sortedFilteredStudents.length} / {regularStudentsList.length}
                 </span>
               </div>
             </div>
@@ -3991,11 +4019,23 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                           {s.email ? `✉️ ${s.email}` : t('✉️ ኢሜይል አልተያያዘም', '✉️ No email attached')}
                         </p>
                       </div>
-                      <span className={`px-2 py-0.5 rounded text-[10px] font-bold shrink-0 ${
-                        s.program === 'Degree' ? 'bg-indigo-100 text-indigo-800' : 'bg-emerald-100 text-emerald-800'
-                      }`}>
-                        {formatProgram(s.program, lang)} ({formatYearLevel(s.currentStudyYear || 1, lang)})
-                      </span>
+                      <div className="flex flex-col items-end gap-1 shrink-0">
+                        <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                          s.program === 'Degree' ? 'bg-indigo-100 text-indigo-800' : 'bg-emerald-100 text-emerald-800'
+                        }`}>
+                          {formatProgram(s.program, lang)} ({formatYearLevel(s.currentStudyYear || 1, lang)})
+                        </span>
+                        {s.graduationStatus === 'DROPPED_OUT' && (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-rose-100 text-rose-800 border border-rose-300">
+                            ⚠️ {t('ያቋረጠ', 'Dropped Out')}
+                          </span>
+                        )}
+                        {s.studyMode === 'SELECTIVE' && (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-violet-100 text-violet-800 border border-violet-300">
+                            🎯 {t('መርጦ የሚወስድ', 'Selective')} ({s.selectedCourseIds?.length || 0})
+                          </span>
+                        )}
+                      </div>
                     </div>
 
                     <div className="flex items-center justify-between gap-2 bg-white px-3 py-2 rounded-xl border border-slate-200 text-xs">
@@ -4146,15 +4186,25 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                           )}
                         </td>
                         <td className="p-2.5">
-                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                            s.graduationStatus === 'GRADUATED'
-                              ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
-                              : s.graduationStatus === 'CANDIDATE'
-                              ? 'bg-amber-100 text-amber-800 border border-amber-300'
-                              : 'bg-slate-100 text-slate-600'
-                          }`}>
-                            {formatGradStatus(s.graduationStatus || 'ACTIVE', lang)}
-                          </span>
+                          <div className="flex flex-col items-start gap-1">
+                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                              s.graduationStatus === 'GRADUATED'
+                                ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                                : s.graduationStatus === 'CANDIDATE'
+                                ? 'bg-amber-100 text-amber-800 border border-amber-300'
+                                : s.graduationStatus === 'DROPPED_OUT'
+                                ? 'bg-rose-100 text-rose-800 border border-rose-300 font-black'
+                                : 'bg-slate-100 text-slate-600'
+                            }`}>
+                              {s.graduationStatus === 'DROPPED_OUT' ? '⚠️ ' : ''}
+                              {formatGradStatus(s.graduationStatus || 'ACTIVE', lang)}
+                            </span>
+                            {s.studyMode === 'SELECTIVE' && (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-violet-100 text-violet-800 border border-violet-300">
+                                🎯 {t('መርጦ', 'Selective')} ({s.selectedCourseIds?.length || 0})
+                              </span>
+                            )}
+                          </div>
                         </td>
                         <td className="p-2.5">
                           <div className="flex items-center gap-1 font-mono text-xs">
@@ -4486,6 +4536,22 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {/* TAB: Selective Course Students & Dropouts */}
+      {adminTab === 'selective_dropouts' && (
+        <SelectiveStudentsManager
+          students={students}
+          courses={courses}
+          grades={grades}
+          currentYear={currentYear}
+          currentSemester={currentSemester}
+          onUpdateStudents={onUpdateStudents || (() => {})}
+          onOpenAddSelectiveStudent={onOpenAddSelectiveStudent}
+          onOpenEditStudent={onOpenEditStudent}
+          onSelectPrintTranscript={onSelectPrintTranscript}
+          showNotify={showNotify || (() => {})}
+        />
       )}
 
       {/* TAB: Student Tuition & Income/Expense Ledger */}

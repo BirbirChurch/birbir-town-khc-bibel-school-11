@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
-import { UserRole, ProgramType, GraduationStatus, DegreeTrackType, Student } from '../types.ts';
+import { UserRole, ProgramType, GraduationStatus, DegreeTrackType, Student, StudentStudyMode } from '../types.ts';
 import type { DailyVerse } from '../data/dailyVerses.ts';
 import { transliterateAmharicNameToEnglish } from './studentIdentity.ts';
 
@@ -205,11 +205,20 @@ export function formatGradStatus(status: GraduationStatus | string | undefined, 
   if (lang !== 'en') {
     if (status === 'GRADUATED') return 'የተመረቀ';
     if (status === 'CANDIDATE') return 'ተማራቂ';
+    if (status === 'DROPPED_OUT') return 'ያቋረጠ';
     return 'በመማር ላይ';
   }
   if (status === 'GRADUATED') return 'Graduated';
   if (status === 'CANDIDATE') return 'Graduating Candidate';
+  if (status === 'DROPPED_OUT') return 'Dropped Out';
   return 'Active Student';
+}
+
+export function formatStudyMode(mode: StudentStudyMode | string | undefined, lang: AppLanguage = getCurrentLanguage()): string {
+  if (mode === 'SELECTIVE') {
+    return lang === 'en' ? 'Selective Courses' : 'ኮርስ መርጦ የሚወስድ';
+  }
+  return lang === 'en' ? 'Regular (Full Program)' : 'መደበኛ (ሙሉ ፕሮግራም)';
 }
 
 export function formatDegreeTrack(

@@ -1,7 +1,7 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { X, Printer, ShieldCheck, Download, Loader2, Lock } from 'lucide-react';
 import { Course, GradeBreakdown, OfficialSignaturesConfig, Student } from '../types.ts';
-import { getCourseAssessmentItems, getEffectiveGradeValues, resolveGradeBreakdown, is2018CandidateStudent, is2018DiplomaEntrant, normalizeCourseAliasId } from '../utils/gradeCalculations.ts';
+import { getCourseAssessmentItems, getEffectiveGradeValues, resolveGradeBreakdown, is2018CandidateStudent, is2018DiplomaEntrant, isStudentEnrolledInCourse, normalizeCourseAliasId } from '../utils/gradeCalculations.ts';
 import { OFFICIAL_GRADING_SCALE } from '../data/initialData.ts';
 import { CHURCH_LOGO } from '../assets/logo.ts';
 import { downloadElementAsPdf, printElementDirectly } from '../utils/pdfExport.ts';
@@ -62,6 +62,49 @@ export const TranscriptModal: React.FC<TranscriptModalProps> = ({
   }
 
   const availableTerms: TermOption[] = useMemo(() => {
+    if (student.studyMode === 'SELECTIVE') {
+      const deletedSet = getDeletedCourseIdsSet();
+      const map = new Map<string, Course>();
+      courses.forEach((c) => {
+        if (!deletedSet.has(c.id)) map.set(normalizeCourseAliasId(c.id), c);
+      });
+      loadHistorical2018Courses().forEach((c) => {
+        if (!deletedSet.has(c.id)) {
+          const alias = normalizeCourseAliasId(c.id);
+          if (!map.has(alias)) map.set(alias, c);
+        }
+      });
+
+      const termMap = new Map<string, TermOption>();
+      Array.from(map.values()).forEach((c) => {
+        if (!isStudentEnrolledInCourse(student, c, true)) return;
+        const cYear = c.academicYear || (c.schedule && c.schedule.includes('2018') ? '2018' : '2019');
+        const cSem = c.semester || (c.schedule && c.schedule.includes('2ኛ') ? '2' : '1');
+        const key = `${cYear}_${cSem}`;
+        if (!termMap.has(key)) {
+          termMap.set(key, {
+            year: cYear,
+            sem: cSem,
+            label: `${formatCalendarYear(cYear, lang)} ${formatSemester(cSem, lang)}`,
+            badge: t('መርጦ', 'Selective')
+          });
+        }
+      });
+
+      const sorted = Array.from(termMap.values()).sort((a, b) =>
+        `${a.year}_${a.sem}`.localeCompare(`${b.year}_${b.sem}`)
+      );
+      if (sorted.length === 0) {
+        sorted.push({
+          year: '2019',
+          sem: '1',
+          label: t('2019 ዓ.ም 1ኛ ሴሚስተር', '2019 E.C. 1st Semester'),
+          badge: t('መርጦ', 'Selective')
+        });
+      }
+      return sorted;
+    }
+
     const terms: TermOption[] = [];
     if (isDip2018Entrant) {
       terms.push(
@@ -126,16 +169,36 @@ export const TranscriptModal: React.FC<TranscriptModalProps> = ({
   }, [student.uid, initialYear, initialSemester, isDip2018Entrant, currentSemester]);
 
   const studentCourses = useMemo(() => {
-    if (is2019Entrant && selectedYear === '2018') {
-      // 2019 entrants (Diploma & Degree) have NO 2018 courses!
-      return [];
-    }
-
     const deletedSet = getDeletedCourseIdsSet();
     const getCourseYear = (c: Course) =>
       c.academicYear || (c.schedule && c.schedule.includes('2018') ? '2018' : '2019');
     const getCourseSem = (c: Course) =>
       c.semester || (c.schedule && c.schedule.includes('2ኛ') ? '2' : '1');
+
+    if (student.studyMode === 'SELECTIVE') {
+      const map = new Map<string, Course>();
+      courses.forEach((c) => {
+        if (deletedSet.has(c.id)) return;
+        const alias = normalizeCourseAliasId(c.id);
+        if (!map.has(alias)) map.set(alias, c);
+      });
+      loadHistorical2018Courses().forEach((c) => {
+        if (deletedSet.has(c.id)) return;
+        const alias = normalizeCourseAliasId(c.id);
+        if (!map.has(alias)) map.set(alias, c);
+      });
+      return Array.from(map.values()).filter((c) => {
+        if (!isStudentEnrolledInCourse(student, c, true)) return false;
+        if (getCourseYear(c) !== selectedYear) return false;
+        if (selectedSemester && getCourseSem(c) !== selectedSemester) return false;
+        return true;
+      });
+    }
+
+    if (is2019Entrant && selectedYear === '2018') {
+      // 2019 entrants (Diploma & Degree) have NO 2018 courses!
+      return [];
+    }
     const is2018IdOrCourse = (c: Course) =>
       getCourseYear(c) === '2018' ||
       c.id.includes('2018') ||
@@ -484,27 +547,39 @@ export const TranscriptModal: React.FC<TranscriptModalProps> = ({
                     : t('የዲፕሎማ ፕሮግራም (Diploma)', 'Diploma Program')}
                 </span>
               </p>
-              <p>
-                <span className="text-slate-500 font-normal">{t('ደረጃና መንገድ:', 'Level & Track:')}</span>{' '}
-                <span className="font-bold text-slate-900">
-                  {formatYearLevel(student.currentStudyYear || 1, lang)} —{' '}
-                  {student.program === 'Diploma'
-                    ? t('2 ዓመት (4 ሴሚስተር)', '2 Years (4 Semesters)')
-                    : student.degreeTrack === '2_YEAR' || student.priorDiploma
-                    ? t('2 ዓመት (ቀድሞ ዲፕሎማ ያለው)', '2 Years (Prior Bible Diploma)')
-                    : t('3 ዓመት መደበኛ (5-6 ሴሚስተር)', '3 Years Regular (5–6 Semesters)')}
-                </span>
-              </p>
-              <p>
-                <span className="text-slate-500 font-normal">{t('የትምህርት ዘመን:', 'Academic Year:')}</span>{' '}
-                <span className="font-bold text-slate-900">{formatCalendarYear(selectedYear, lang)}</span>
-              </p>
-              <p>
-                <span className="text-slate-500 font-normal">{t('ሴሚስተር:', 'Semester:')}</span>{' '}
-                <span className="font-bold text-slate-900">{formatSemester(selectedSemester, lang)}</span>
-              </p>
+                <p>
+                  <span className="text-slate-500 font-normal">{t('ደረጃና መንገድ:', 'Level & Track:')}</span>{' '}
+                  <span className="font-bold text-slate-900">
+                    {student.studyMode === 'SELECTIVE'
+                      ? t('🎯 ኮርስ መርጦ የሚወስድ (Selective Course Mode)', '🎯 Selective Course Student')
+                      : `${formatYearLevel(student.currentStudyYear || 1, lang)} — ${
+                          student.program === 'Diploma'
+                            ? t('2 ዓመት (4 ሴሚስተር)', '2 Years (4 Semesters)')
+                            : student.degreeTrack === '2_YEAR' || student.priorDiploma
+                            ? t('2 ዓመት (ቀድሞ ዲፕሎማ ያለው)', '2 Years (Prior Bible Diploma)')
+                            : t('3 ዓመት መደበኛ (5-6 ሴሚስተር)', '3 Years Regular (5–6 Semesters)')
+                        }`}
+                  </span>
+                </p>
+                {student.graduationStatus === 'DROPPED_OUT' && (
+                  <p>
+                    <span className="text-slate-500 font-normal">{t('የትምህርት ሁኔታ:', 'Enrollment Status:')}</span>{' '}
+                    <span className="font-black text-rose-800 bg-rose-50 px-2 py-0.5 rounded border border-rose-300">
+                      ⚠️ {t('ትምህርት ያቋረጠ (Dropped Out)', 'Dropped Out')}
+                      {student.droppedOutDate ? ` — ${student.droppedOutDate}` : ''}
+                    </span>
+                  </p>
+                )}
+                <p>
+                  <span className="text-slate-500 font-normal">{t('የትምህርት ዘመን:', 'Academic Year:')}</span>{' '}
+                  <span className="font-bold text-slate-900">{formatCalendarYear(selectedYear, lang)}</span>
+                </p>
+                <p>
+                  <span className="text-slate-500 font-normal">{t('ሴሚስተር:', 'Semester:')}</span>{' '}
+                  <span className="font-bold text-slate-900">{formatSemester(selectedSemester, lang)}</span>
+                </p>
+              </div>
             </div>
-          </div>
 
           {/* Courses & Grades Table */}
           <table className="w-full text-xs text-left border-collapse border border-slate-400 mb-6">

@@ -31,6 +31,7 @@ import {
   calculateStudentGPA,
   getCourseAssessmentItems,
   getEffectiveGradeValues,
+  isStudentEnrolledInCourse,
   resolveGradeBreakdown
 } from '../utils/gradeCalculations.ts';
 import { getCurriculumForStudent } from '../data/curriculumCourses.ts';
@@ -79,6 +80,7 @@ export const HistoricalArchiveModal: React.FC<HistoricalArchiveModalProps> = ({
   // Filter students based on search term and filters
   const filteredStudents = useMemo(() => {
     return students.filter((s) => {
+      if (s.graduationStatus === 'DROPPED_OUT' || s.studyMode === 'SELECTIVE') return false;
       const matchSearch =
         s.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
         s.id.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -370,7 +372,7 @@ export const HistoricalArchiveModal: React.FC<HistoricalArchiveModalProps> = ({
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   {filteredCourses.map((course) => {
-                    const enrolled = students.filter((s) => s.program === course.program);
+                    const enrolled = students.filter((s) => isStudentEnrolledInCourse(s, course));
 
                     return (
                       <div

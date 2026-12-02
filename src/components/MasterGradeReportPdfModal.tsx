@@ -1,7 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { X, Printer, FileSpreadsheet, Download, Loader2 } from 'lucide-react';
 import { Course, GradeBreakdown, OfficialSignaturesConfig, ProgramType, Student } from '../types.ts';
-import { calculateStudentGPA, getCourseAssessmentItems, getEffectiveGradeValues, rankStudentsByPerformance, resolveGradeBreakdown } from '../utils/gradeCalculations.ts';
+import { calculateStudentGPA, getCourseAssessmentItems, getEffectiveGradeValues, isStudentEnrolledInCourse, rankStudentsByPerformance, resolveGradeBreakdown } from '../utils/gradeCalculations.ts';
 import { CHURCH_LOGO } from '../assets/logo.ts';
 import { exportMasterSemesterGradeSheetToExcel } from '../utils/excelUtils.ts';
 import { downloadElementAsPdf, printElementDirectly } from '../utils/pdfExport.ts';
@@ -228,7 +228,23 @@ export const MasterGradeReportPdfModal: React.FC<MasterGradeReportPdfModalProps>
             }`}
           >
             {programs.map((prog) => {
-              const progStudents = students.filter((s) => s.program === prog);
+              const progCourses = courses.filter((c) => {
+                if (c.program !== prog) return false;
+                const cYear = c.academicYear || (c.schedule && c.schedule.includes('2018') ? '2018' : '2019');
+                const cSem = c.semester || (c.schedule && c.schedule.includes('2ኛ') ? '2' : '1');
+                if (currentYear && cYear !== currentYear) return false;
+                if (selectedSemester !== 'ALL' && cSem !== selectedSemester) return false;
+                return true;
+              });
+
+              const progStudents = students.filter(
+                (s) =>
+                  s.graduationStatus !== 'DROPPED_OUT' &&
+                  (s.studyMode === 'SELECTIVE'
+                    ? progCourses.some((c) => isStudentEnrolledInCourse(s, c))
+                    : s.program === prog)
+              );
+
               const rankedProgEntries = rankStudentsByPerformance(
                 progStudents,
                 courses,
@@ -238,17 +254,11 @@ export const MasterGradeReportPdfModal: React.FC<MasterGradeReportPdfModalProps>
               );
               const rankLookup = new Map(rankedProgEntries.map((r) => [r.student.uid, r]));
               const orderedStudents = sortByRank
-                ? rankedProgEntries.map((r) => r.student)
+                ? [
+                    ...rankedProgEntries.map((r) => r.student),
+                    ...progStudents.filter((s) => !rankLookup.has(s.uid))
+                  ]
                 : progStudents;
-
-              const progCourses = courses.filter((c) => {
-                if (c.program !== prog) return false;
-                const cYear = c.academicYear || (c.schedule && c.schedule.includes('2018') ? '2018' : '2019');
-                const cSem = c.semester || (c.schedule && c.schedule.includes('2ኛ') ? '2' : '1');
-                if (currentYear && cYear !== currentYear) return false;
-                if (selectedSemester !== 'ALL' && cSem !== selectedSemester) return false;
-                return true;
-              });
 
               return (
                 <div key={prog} className="space-y-4 mb-8 last:mb-0">
@@ -321,7 +331,12 @@ export const MasterGradeReportPdfModal: React.FC<MasterGradeReportPdfModalProps>
                               {student.id}
                             </td>
                             <td className="p-1.5 border-r border-slate-200 font-bold text-slate-900 whitespace-nowrap student-name min-w-[200px]">
-                              {student.name}
+                              <span>{student.name}</span>
+                              {student.studyMode === 'SELECTIVE' && (
+                                <span className="ml-1.5 inline-block px-1.5 py-0.5 rounded text-[9px] font-bold bg-violet-100 text-violet-800 border border-violet-300">
+                                  {t('መርጦ', 'Selective')}
+                                </span>
+                              )}
                             </td>
                             <td className="p-1.5 border-r border-slate-200 text-center text-slate-600">
                               {student.gender ? formatGender(student.gender, lang) : '—'}
@@ -330,6 +345,13 @@ export const MasterGradeReportPdfModal: React.FC<MasterGradeReportPdfModalProps>
                               {formatYearLevel(student.currentStudyYear || 1, lang)}
                             </td>
                             {progCourses.map((c) => {
+                              if (!isStudentEnrolledInCourse(student, c)) {
+                                return (
+                                  <td key={c.id} className="p-1.5 border-r border-slate-200 text-center font-mono text-slate-300">
+                                    —
+                                  </td>
+                                );
+                              }
                               const targetYear = c.academicYear || (c.schedule && c.schedule.includes('2018') ? '2018' : currentYear);
                               const targetSem = c.semester || (c.schedule && c.schedule.includes('2ኛ') ? '2' : (selectedSemester !== 'ALL' ? selectedSemester : currentSemester)) || '1';
                               const g = resolveGradeBreakdown(effectiveGrades, student.uid, c.id, targetYear, targetSem, student.id);
@@ -364,7 +386,11 @@ export const MasterGradeReportPdfModal: React.FC<MasterGradeReportPdfModalProps>
                               )}
                             </td>
                             <td className="p-1.5 text-center text-[10px] font-bold">
-                              {gpaNum >= 2.0 ? (
+                              {student.graduationStatus === 'DROPPED_OUT' ? (
+                                <span className="text-rose-700 bg-rose-50 px-1.5 py-0.5 rounded border border-rose-200">
+                                  ⚠️ {t('ያቋረጠ', 'Dropped Out')}
+                                </span>
+                              ) : gpaNum >= 2.0 ? (
                                 <span className="text-emerald-700">{t('አልፏል', 'Passed')}</span>
                               ) : gpaNum > 0 ? (
                                 <span className="text-rose-600">{t('ማስጠንቀቂያ', 'Warning')}</span>

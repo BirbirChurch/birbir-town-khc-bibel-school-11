@@ -44,9 +44,14 @@ export const StudentCredentialsModal: React.FC<StudentCredentialsModalProps> = (
   const [copiedUid, setCopiedUid] = useState<string | null>(null);
   const [copiedAll, setCopiedAll] = useState(false);
 
+  const regularStudents = useMemo(
+    () => students.filter((s) => s.graduationStatus !== 'DROPPED_OUT' && s.studyMode !== 'SELECTIVE'),
+    [students]
+  );
+
   // Filter & sort students in Amharic fidel order
   const filteredStudents = useMemo(() => {
-    const list = students.filter((s) => {
+    const list = regularStudents.filter((s) => {
       const matchesSearch =
         s.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
         (s.nameEn || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -58,7 +63,7 @@ export const StudentCredentialsModal: React.FC<StudentCredentialsModalProps> = (
     });
 
     return sortStudentsByAmharicName(list);
-  }, [students, searchTerm, programFilter, yearFilter]);
+  }, [regularStudents, searchTerm, programFilter, yearFilter]);
 
   const getStudentPasskey = (student: Student): string => {
     return userPasswords[student.uid] || DEFAULT_STUDENT_PASSKEYS[student.uid] || generateStudentPasskey(student);
@@ -309,7 +314,19 @@ export const StudentCredentialsModal: React.FC<StudentCredentialsModalProps> = (
                         <td className="p-2.5 font-mono text-center font-bold text-slate-500">{idx + 1}</td>
                         <td className="p-2.5 font-mono font-black text-slate-900 bg-slate-50/50">{s.id}</td>
                         <td className="p-2.5 font-bold text-slate-900">
-                          <span className="block">{formatStudentName(s, lang)}</span>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span>{formatStudentName(s, lang)}</span>
+                            {s.graduationStatus === 'DROPPED_OUT' && (
+                              <span className="text-[9.5px] bg-rose-100 text-rose-800 border border-rose-300 px-1.5 py-0.5 rounded font-black">
+                                {t('⚠️ ያቋረጠ', '⚠️ Dropped Out')}
+                              </span>
+                            )}
+                            {s.studyMode === 'SELECTIVE' && (
+                              <span className="text-[9.5px] bg-violet-100 text-violet-800 border border-violet-300 px-1.5 py-0.5 rounded font-black">
+                                {t('🎯 መርጦ', '🎯 Selective')}
+                              </span>
+                            )}
+                          </div>
                           {s.nameEn && (
                             <span className="block text-[10px] text-slate-500 font-medium">
                               {lang === 'en' ? s.name : s.nameEn}
@@ -399,7 +416,7 @@ export const StudentCredentialsModal: React.FC<StudentCredentialsModalProps> = (
           <div>
             {t('የተጣሩ ተማሪዎች፦', 'Filtered Students:')}{' '}
             <strong className="text-slate-800">{filteredStudents.length}</strong> {t('ከ', 'of')}{' '}
-            <strong className="text-slate-800">{students.length}</strong>
+            <strong className="text-slate-800">{regularStudents.length}</strong>
           </div>
           <button
             onClick={onClose}

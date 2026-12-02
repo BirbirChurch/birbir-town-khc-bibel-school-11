@@ -38,6 +38,7 @@ import {
   getEffectiveGradeValues,
   is2018CandidateStudent,
   is2018DiplomaEntrant as checkIs2018DiplomaEntrant,
+  isStudentEnrolledInCourse,
   normalizeCourseAliasId,
   resolveGradeBreakdown
 } from '../utils/gradeCalculations.ts';
@@ -130,7 +131,9 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   }, [student.uid]);
 
   const adminCounts = useMemo(() => {
-    const list = allStudents || [];
+    const list = (allStudents || []).filter(
+      (s) => s.graduationStatus !== 'DROPPED_OUT' && s.studyMode !== 'SELECTIVE'
+    );
     return {
       all: list.length,
       diploma: list.filter((s) => s.program === 'Diploma').length,
@@ -142,6 +145,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
     if (!isAdminViewer || !allStudents) return [];
     const q = adminSearchTerm.trim().toLowerCase();
     return allStudents.filter((s) => {
+      if (s.graduationStatus === 'DROPPED_OUT' || s.studyMode === 'SELECTIVE') return false;
       if (adminProgramFilter !== 'ALL' && s.program !== adminProgramFilter) return false;
       if (!q) return true;
       return (
@@ -172,12 +176,15 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
     setAdminProgramFilter(program);
     if (program !== 'ALL' && student.program !== program && allStudents && onSelectStudent) {
       const q = adminSearchTerm.trim().toLowerCase();
+      const activePool = allStudents.filter(
+        (s) => s.graduationStatus !== 'DROPPED_OUT' && s.studyMode !== 'SELECTIVE'
+      );
       const firstMatch =
-        allStudents.find(
+        activePool.find(
           (s) =>
             s.program === program &&
             (!q || s.name.toLowerCase().includes(q) || (s.nameEn && s.nameEn.toLowerCase().includes(q)) || s.id.toLowerCase().includes(q))
-        ) || allStudents.find((s) => s.program === program);
+        ) || activePool.find((s) => s.program === program);
       if (firstMatch) onSelectStudent(firstMatch.uid);
     }
   };
@@ -194,8 +201,54 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
 
   // Available tabs defined strictly according to college regulations
   // Graduating students: 2018 Sem 1, 2018 Sem 2, 2019 Sem 1, 2019 Sem 2, and Combined 4-Sem Transcript
+  // Selective students: derived from terms of their selected courses (or fallback 2019_1)
   // 1st Year (Degree & Diploma): 2019 Sem 1 (and 2019 Sem 2 when enabled by Dean/Admin)
   const availableTabs = useMemo(() => {
+    if (student.studyMode === 'SELECTIVE') {
+      const deletedSet = getDeletedCourseIdsSet();
+      const map = new Map<string, Course>();
+      courses.forEach((c) => {
+        if (!deletedSet.has(c.id)) map.set(normalizeCourseAliasId(c.id), c);
+      });
+      loadHistorical2018Courses().forEach((c) => {
+        if (!deletedSet.has(c.id)) {
+          const alias = normalizeCourseAliasId(c.id);
+          if (!map.has(alias)) map.set(alias, c);
+        }
+      });
+
+      const termMap = new Map<string, { id: string; year: string; sem: string; label: string; isCumulative: boolean }>();
+      Array.from(map.values()).forEach((c) => {
+        if (!isStudentEnrolledInCourse(student, c, true)) return;
+        const cYear = c.academicYear || (c.schedule && c.schedule.includes('2018') ? '2018' : '2019');
+        const cSem = c.semester || (c.schedule && c.schedule.includes('2ኛ') ? '2' : '1');
+        const id = `${cYear}_${cSem}`;
+        if (!termMap.has(id)) {
+          termMap.set(id, {
+            id,
+            year: cYear,
+            sem: cSem,
+            label: `${cYear} ${t('ዓ/ም', 'E.C.')} ${cSem}${t('ኛ ሴሚስተር', cSem === '1' ? 'st Semester' : 'nd Semester')}`,
+            isCumulative: false
+          });
+        }
+      });
+
+      const sorted = Array.from(termMap.values()).sort((a, b) =>
+        `${a.year}_${a.sem}`.localeCompare(`${b.year}_${b.sem}`)
+      );
+      if (sorted.length === 0) {
+        sorted.push({
+          id: '2019_1',
+          year: '2019',
+          sem: '1',
+          label: t('2019 ዓ/ም 1ኛ ሴሚስተር', '2019 E.C. 1st Semester'),
+          isCumulative: false
+        });
+      }
+      return sorted;
+    }
+
     if (is2018DiplomaEntrant) {
       return [
         { id: '2018_1', year: '2018', sem: '1', label: t('2018 ዓ/ም 1ኛ ሴሚስተር', '2018 E.C. 1st Semester'), isCumulative: false },
@@ -218,12 +271,18 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
     }
 
     return firstYearTabs;
-  }, [is2018DiplomaEntrant, currentSemester, semesterRelease, lang]);
+  }, [student, courses, is2018DiplomaEntrant, currentSemester, semesterRelease, lang]);
 
   // Active Tab state
   const [activeTabId, setActiveTabId] = useState<string>(() => {
     return is2018DiplomaEntrant ? '2019_1' : '2019_1';
   });
+
+  useEffect(() => {
+    if (availableTabs.length > 0 && !availableTabs.some((tb) => tb.id === activeTabId)) {
+      setActiveTabId(availableTabs[0].id);
+    }
+  }, [availableTabs, activeTabId]);
 
   const activeTab = availableTabs.find((t) => t.id === activeTabId) || availableTabs[0];
   const activeYear = activeTab.year;
@@ -247,13 +306,9 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
     return gradePublished;
   }, [isStudentReleased, semesterRelease, activeTab, activeYear, activeSem, gradePublished]);
 
-  // Combine active courses with historical 2018 courses for 2018 Diploma entrants
+  // Combine active courses with historical 2018 courses for 2018 Diploma entrants & selective students
   const studentCourses = useMemo(() => {
     let result: Course[] = [];
-
-    const is2019Entrant =
-      student.admissionYear === '2019' ||
-      (!is2018DiplomaEntrant && student.currentStudyYear === 1 && !student.priorDiploma && student.degreeTrack !== '2_YEAR');
 
     const deletedSet = getDeletedCourseIdsSet();
     const getCourseYear = (c: Course) =>
@@ -267,6 +322,30 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
       c.id.startsWith('dip_sem2') ||
       c.id.startsWith('dip_2018_sem') ||
       c.id.startsWith('deg_p');
+
+    if (student.studyMode === 'SELECTIVE') {
+      const map = new Map<string, Course>();
+      courses.forEach((c) => {
+        if (deletedSet.has(c.id)) return;
+        const alias = normalizeCourseAliasId(c.id);
+        if (!map.has(alias)) map.set(alias, c);
+      });
+      loadHistorical2018Courses().forEach((c) => {
+        if (deletedSet.has(c.id)) return;
+        const alias = normalizeCourseAliasId(c.id);
+        if (!map.has(alias)) map.set(alias, c);
+      });
+      return Array.from(map.values()).filter((c) => {
+        if (!isStudentEnrolledInCourse(student, c, true)) return false;
+        if (activeYear !== 'ALL' && getCourseYear(c) !== activeYear) return false;
+        if (activeSem !== 'ALL' && getCourseSem(c) !== activeSem) return false;
+        return true;
+      });
+    }
+
+    const is2019Entrant =
+      student.admissionYear === '2019' ||
+      (!is2018DiplomaEntrant && student.currentStudyYear === 1 && !student.priorDiploma && student.degreeTrack !== '2_YEAR');
 
     if (activeYear === '2018') {
       if (is2019Entrant) {
@@ -712,6 +791,24 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                                 {t('ተመራቂ', 'Candidate')}
                               </span>
                             )}
+                            {s.graduationStatus === 'DROPPED_OUT' && (
+                              <span
+                                className={`px-1.5 py-0.5 rounded font-bold ${
+                                  isSelected ? 'bg-rose-700 text-white' : 'bg-rose-500/80 text-white'
+                                }`}
+                              >
+                                {t('⚠️ ያቋረጠ', '⚠️ Dropped')}
+                              </span>
+                            )}
+                            {s.studyMode === 'SELECTIVE' && (
+                              <span
+                                className={`px-1.5 py-0.5 rounded font-bold ${
+                                  isSelected ? 'bg-violet-700 text-white' : 'bg-violet-500/70 text-white'
+                                }`}
+                              >
+                                {t('🎯 መርጦ', '🎯 Sel')}
+                              </span>
+                            )}
                           </div>
                         </div>
                       </button>
@@ -764,11 +861,28 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                   ? t('2ኛ ዓመት (ተመራቂ ዕጩ)', '2nd Year (Graduating Candidate)')
                   : t('1ኛ ዓመት (2019 ዓ.ም ጀማሪ)', '1st Year (2019 E.C. Entrant)')}
               </span>
+              {student.studyMode === 'SELECTIVE' && (
+                <span className="px-2.5 py-0.5 rounded-full text-[10px] sm:text-[11px] font-black bg-violet-100 text-violet-900 border border-violet-300">
+                  🎯 {t(`ኮርስ መርጦ የሚወስድ (${(student.selectedCourseIds || []).length})`, `Selective (${(student.selectedCourseIds || []).length} courses)`)}
+                </span>
+              )}
+              {student.graduationStatus === 'DROPPED_OUT' && (
+                <span className="px-2.5 py-0.5 rounded-full text-[10px] sm:text-[11px] font-black bg-rose-100 text-rose-900 border border-rose-300">
+                  ⚠️ {t('ትምህርት ያቋረጠ (Dropped Out)', 'Dropped Out')}
+                </span>
+              )}
             </div>
+            {student.graduationStatus === 'DROPPED_OUT' && (student.droppedOutDate || student.droppedOutReason) && (
+              <div className="mt-2 bg-rose-50 border border-rose-200 text-rose-900 text-[11px] font-semibold px-3 py-1.5 rounded-xl flex flex-wrap items-center gap-x-3 gap-y-0.5">
+                <span className="font-black">⚠️ {t('የተቋረጠበት መረጃ፦', 'Dropout Record:')}</span>
+                {student.droppedOutDate && <span>{t('ቀን:', 'Date:')} <strong>{student.droppedOutDate}</strong></span>}
+                {student.droppedOutReason && <span>{t('ምክንያት:', 'Reason:')} <strong>{student.droppedOutReason}</strong></span>}
+              </div>
+            )}
             <p className="text-[11px] sm:text-xs text-slate-600 font-semibold mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1">
               <span>{t('መለያ ኮድ:', 'Student ID:')} <strong className="font-mono text-slate-900 bg-slate-100 px-2 py-0.5 rounded">{student.id}</strong></span>
               <span>· {t('ጾታ:', 'Gender:')} <strong>{formatGender(student.gender, lang)}</strong></span>
-              <span className="hidden sm:inline">· {t('መንገድ:', 'Track:')} <strong>{student.program === 'Diploma' ? (is2018DiplomaEntrant ? t('የ2 ዓመት ዲፕሎማ ተመራቂ (4 ሴሚስተር)', '2-Year Graduating Diploma (4 Semesters)') : t('የዲፕሎማ መደበኛ 1ኛ ዓመት', 'Regular 1st Year Diploma')) : t('የ2019 ዓ.ም ድግሪ 1ኛ ዓመት', '2019 E.C. 1st Year Degree')}</strong></span>
+              <span className="hidden sm:inline">· {t('መንገድ:', 'Track:')} <strong>{student.studyMode === 'SELECTIVE' ? t('ኮርስ መርጦ የሚወስድ (Selective)', 'Selective Course Track') : student.program === 'Diploma' ? (is2018DiplomaEntrant ? t('የ2 ዓመት ዲፕሎማ ተመራቂ (4 ሴሚስተር)', '2-Year Graduating Diploma (4 Semesters)') : t('የዲፕሎማ መደበኛ 1ኛ ዓመት', 'Regular 1st Year Diploma')) : t('የ2019 ዓ.ም ድግሪ 1ኛ ዓመት', '2019 E.C. 1st Year Degree')}</strong></span>
             </p>
             <p className="text-[11px] text-emerald-800 font-bold mt-1">
               🇪🇹 {t('የሚመለከቱት፦', 'Viewing:')} {activeTab.label}

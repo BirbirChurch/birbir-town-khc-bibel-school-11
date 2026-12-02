@@ -272,9 +272,11 @@ export const GraduationManager: React.FC<GraduationManagerProps> = ({
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'ACTIVE' | 'CANDIDATE' | 'GRADUATED'>('ALL');
   const [selectedTranscriptStudent, setSelectedTranscriptStudent] = useState<Student | null>(null);
 
-  // Dedicated 2018.. Diploma Graduates Grading State
+  // Dedicated 2018.. Diploma Graduates Grading State (excludes DROPPED_OUT and SELECTIVE)
   const diploma2018Students = useMemo(() => {
-    const list = students.filter((s) => is2018DiplomaEntrant(s));
+    const list = students.filter(
+      (s) => is2018DiplomaEntrant(s) && s.graduationStatus !== 'DROPPED_OUT' && s.studyMode !== 'SELECTIVE'
+    );
     return sortStudentsByAmharicName(list);
   }, [students]);
 
@@ -778,6 +780,14 @@ export const GraduationManager: React.FC<GraduationManagerProps> = ({
 
   // Toggle Candidate Selection
   const handleToggleCandidate = (studentUid: string) => {
+    const target = students.find((s) => s.uid === studentUid);
+    if (target?.graduationStatus === 'DROPPED_OUT') {
+      showNotify(
+        t('ያቋረጠ ተማሪን የምረቃ እጩ ማድረግ አይቻልም። መጀመሪያ ተማሪውን ወደ መደበኛ ይመልሱ።', 'Cannot mark a dropped-out student as a graduation candidate. Reactivate first.'),
+        'warning'
+      );
+      return;
+    }
     const updated = students.map((s) => {
       if (s.uid !== studentUid) return s;
       const willBeCandidate = s.graduationStatus !== 'CANDIDATE';
@@ -801,10 +811,10 @@ export const GraduationManager: React.FC<GraduationManagerProps> = ({
     );
   };
 
-  // Batch Select all 2018.. Diploma students as Candidates
+  // Batch Select all 2018.. Diploma students as Candidates (excluding DROPPED_OUT)
   const handleSelectAll2018Candidates = () => {
     const updated = students.map((s) => {
-      if (is2018DiplomaEntrant(s)) {
+      if (is2018DiplomaEntrant(s) && s.graduationStatus !== 'DROPPED_OUT') {
         return {
           ...s,
           graduationStatus: 'CANDIDATE' as const,
@@ -820,8 +830,8 @@ export const GraduationManager: React.FC<GraduationManagerProps> = ({
     onUpdateStudents(updated);
     showNotify(
       t(
-        'ሁሉም የ2018.. መለያ ቁጥር ያላቸው የዲፕሎማ ተማሪዎች የ2019 ዓ.ም ተማራቂ ተብለው ተመርጠዋል!',
-        'All 2018.. Diploma students designated as 2019 E.C. graduating candidates!'
+        'ሁሉም የ2018.. መለያ ቁጥር ያላቸው ንቁ የዲፕሎማ ተማሪዎች የ2019 ዓ.ም ተማራቂ ተብለው ተመርጠዋል!',
+        'All active 2018.. Diploma students designated as 2019 E.C. graduating candidates!'
       ),
       'success'
     );
@@ -853,11 +863,12 @@ export const GraduationManager: React.FC<GraduationManagerProps> = ({
     );
   };
 
-  // Filter students for Verification Tab (memoized so typing scores never re-sorts)
+  // Filter students for Verification Tab (excludes DROPPED_OUT and SELECTIVE — they live in their own tabs)
   const candidateStudents = useMemo(
     () =>
       sortStudentsByAmharicName(
         students.filter((s) => {
+          if (s.graduationStatus === 'DROPPED_OUT' || s.studyMode === 'SELECTIVE') return false;
           const matchesSearch =
             s.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
             s.id.toLowerCase().includes(searchTerm.toLowerCase());
@@ -875,6 +886,7 @@ export const GraduationManager: React.FC<GraduationManagerProps> = ({
     () =>
       sortStudentsByAmharicName(
         students.filter((s) => {
+          if (s.graduationStatus === 'DROPPED_OUT') return false;
           const matchesSearch =
             s.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
             s.id.toLowerCase().includes(searchTerm.toLowerCase());
@@ -1351,13 +1363,28 @@ export const GraduationManager: React.FC<GraduationManagerProps> = ({
                 {candidateStudents.map((s, idx) => {
                   const isGraduated = s.graduationStatus === 'GRADUATED';
                   const isCandidate = s.graduationStatus === 'CANDIDATE';
+                  const isDroppedOut = s.graduationStatus === 'DROPPED_OUT';
                   const approvals = s.graduationApprovedBy || {};
 
                   return (
-                    <tr key={s.uid} className="hover:bg-slate-50 transition-colors">
+                    <tr key={s.uid} className={`hover:bg-slate-50 transition-colors ${isDroppedOut ? 'bg-rose-50/40' : ''}`}>
                       <td className="p-3 font-mono text-slate-400">{idx + 1}</td>
                       <td className="p-3 font-mono font-bold text-slate-900">{s.id}</td>
-                      <td className="p-3 font-bold text-slate-900">{s.name}</td>
+                      <td className="p-3 font-bold text-slate-900">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span>{s.name}</span>
+                          {isDroppedOut && (
+                            <span className="text-[9.5px] bg-rose-100 text-rose-800 border border-rose-300 px-1.5 py-0.5 rounded font-black">
+                              {t('⚠️ ያቋረጠ', '⚠️ Dropped Out')}
+                            </span>
+                          )}
+                          {s.studyMode === 'SELECTIVE' && (
+                            <span className="text-[9.5px] bg-violet-100 text-violet-800 border border-violet-300 px-1.5 py-0.5 rounded font-black">
+                              {t('🎯 መርጦ', '🎯 Selective')}
+                            </span>
+                          )}
+                        </div>
+                      </td>
                       <td className="p-3">
                         <span
                           className={`px-2 py-0.5 rounded text-[10px] font-bold ${
@@ -1377,17 +1404,23 @@ export const GraduationManager: React.FC<GraduationManagerProps> = ({
 
                       {/* Candidate Toggle */}
                       <td className="p-3 text-center">
-                        <button
-                          type="button"
-                          onClick={() => handleToggleCandidate(s.uid)}
-                          className={`px-2.5 py-1 rounded-xl text-[10px] font-bold transition-all cursor-pointer ${
-                            isCandidate
-                              ? 'bg-amber-100 text-amber-950 border border-amber-300'
-                              : 'bg-slate-100 text-slate-500 hover:bg-slate-200'
-                          }`}
-                        >
-                          {isCandidate ? t('★ የምረቃ እጩ', '★ Candidate') : t('መደበኛ ተማሪ', 'Regular')}
-                        </button>
+                        {isDroppedOut ? (
+                          <span className="px-2.5 py-1 rounded-xl text-[10px] font-black bg-rose-100 text-rose-800 border border-rose-300 inline-block">
+                            {t('⚠️ ያቋረጠ', '⚠️ Dropped Out')}
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => handleToggleCandidate(s.uid)}
+                            className={`px-2.5 py-1 rounded-xl text-[10px] font-bold transition-all cursor-pointer ${
+                              isCandidate
+                                ? 'bg-amber-100 text-amber-950 border border-amber-300'
+                                : 'bg-slate-100 text-slate-500 hover:bg-slate-200'
+                            }`}
+                          >
+                            {isCandidate ? t('★ የምረቃ እጩ', '★ Candidate') : t('መደበኛ ተማሪ', 'Regular')}
+                          </button>
+                        )}
                       </td>
 
                       {/* Admin Signoff */}
@@ -1461,6 +1494,10 @@ export const GraduationManager: React.FC<GraduationManagerProps> = ({
                             <span className="bg-emerald-100 text-emerald-950 font-bold px-2 py-1 rounded-lg text-[10px] flex items-center gap-1 border border-emerald-300">
                               <CheckCircle2 className="w-3 h-3 text-emerald-700" />
                               <span>{t('ተመርቋል', 'Graduated')} ({s.graduationYear || currentYear})</span>
+                            </span>
+                          ) : isDroppedOut ? (
+                            <span className="bg-rose-50 text-rose-700 font-bold px-2 py-1 rounded-lg text-[10px] border border-rose-200">
+                              {t('አቋርጧል', 'Inactive')}
                             </span>
                           ) : (
                             <button

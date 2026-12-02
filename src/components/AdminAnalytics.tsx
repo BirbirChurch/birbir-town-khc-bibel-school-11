@@ -13,7 +13,7 @@ import {
   CartesianGrid
 } from 'recharts';
 import { Course, GradeBreakdown, Student } from '../types.ts';
-import { getCourseAssessmentItems, getCriterionScore, getEffectiveGradeValues, rankStudentsByPerformance, resolveGradeBreakdown } from '../utils/gradeCalculations.ts';
+import { getCourseAssessmentItems, getCriterionScore, getEffectiveGradeValues, isStudentEnrolledInCourse, rankStudentsByPerformance, resolveGradeBreakdown } from '../utils/gradeCalculations.ts';
 import { BarChart3, PieChart as PieChartIcon, TrendingUp, Users, Award, BookOpen, Filter, Calendar, CheckCircle2, XCircle, RefreshCw, Trophy } from 'lucide-react';
 import { useLanguage, formatCourseTitle, formatProgram, formatTeacherDisplay, formatCalendarYear, formatSemester, formatGradeDesc, formatCriterionLabel } from '../utils/i18n.tsx';
 
@@ -59,10 +59,15 @@ export const AdminAnalytics: React.FC<AdminAnalyticsProps> = ({
     });
   }, [courses, selectedProgram, selectedCourseId, selectedSemester]);
 
+  const regularStudents = useMemo(
+    () => students.filter((s) => s.graduationStatus !== 'DROPPED_OUT' && s.studyMode !== 'SELECTIVE'),
+    [students]
+  );
+
   // 1. Program Breakdown Data for Bar Chart
   const programData = useMemo(() => {
-    const diplomaStudents = students.filter((s) => s.program === 'Diploma');
-    const degreeStudents = students.filter((s) => s.program === 'Degree');
+    const diplomaStudents = regularStudents.filter((s) => s.program === 'Diploma');
+    const degreeStudents = regularStudents.filter((s) => s.program === 'Degree');
 
     const diplomaYear1 = diplomaStudents.filter((s) => !s.currentStudyYear || s.currentStudyYear === 1).length;
     const diplomaYear2 = diplomaStudents.filter((s) => s.currentStudyYear === 2).length;
@@ -86,7 +91,7 @@ export const AdminAnalytics: React.FC<AdminAnalyticsProps> = ({
         '3ኛ_ዓመት_ተመራቂ': degreeYear3
       }
     ];
-  }, [students, lang]);
+  }, [regularStudents, lang]);
 
   // 2. Main Grade Distribution Analytics & Recharts Data
   const analyticsData = useMemo(() => {
@@ -124,7 +129,7 @@ export const AdminAnalytics: React.FC<AdminAnalyticsProps> = ({
     const targetSem = selectedSemester;
 
     filteredCourses.forEach((course) => {
-      const enrolled = students.filter((s) => s.program === course.program);
+      const enrolled = students.filter((s) => isStudentEnrolledInCourse(s, course));
       const criteria = getCourseAssessmentItems(course);
 
       criteria.forEach((item) => {
@@ -270,14 +275,14 @@ export const AdminAnalytics: React.FC<AdminAnalyticsProps> = ({
     return programsToRank.map((prog) => ({
       program: prog,
       entries: rankStudentsByPerformance(
-        students.filter((s) => s.program === prog),
+        regularStudents.filter((s) => s.program === prog),
         courses,
         grades,
         selectedYear,
         selectedSemester
       ).filter((e) => e.rank > 0)
     }));
-  }, [students, courses, grades, selectedYear, selectedSemester, selectedProgram]);
+  }, [regularStudents, courses, grades, selectedYear, selectedSemester, selectedProgram]);
 
   // Reset Filters to Default
   const handleResetFilters = () => {
@@ -632,11 +637,11 @@ export const AdminAnalytics: React.FC<AdminAnalyticsProps> = ({
               <div>
                 <span className="text-[10px] text-emerald-800 block font-bold">{t('የዲፕሎማ ተማሪዎች', 'Diploma Students')}</span>
                 <strong className="text-base font-black text-emerald-950 font-mono">
-                  {students.filter((s) => s.program === 'Diploma').length}
+                  {regularStudents.filter((s) => s.program === 'Diploma').length}
                 </strong>
               </div>
               <span className="text-[10px] bg-emerald-200/60 text-emerald-900 px-2 py-0.5 rounded-lg font-bold">
-                {((students.filter((s) => s.program === 'Diploma').length / (students.length || 1)) * 100).toFixed(0)}%
+                {((regularStudents.filter((s) => s.program === 'Diploma').length / (regularStudents.length || 1)) * 100).toFixed(0)}%
               </span>
             </div>
 
@@ -644,11 +649,11 @@ export const AdminAnalytics: React.FC<AdminAnalyticsProps> = ({
               <div>
                 <span className="text-[10px] text-indigo-800 block font-bold">{t('የድግሪ ተማሪዎች', 'Degree Students')}</span>
                 <strong className="text-base font-black text-indigo-950 font-mono">
-                  {students.filter((s) => s.program === 'Degree').length}
+                  {regularStudents.filter((s) => s.program === 'Degree').length}
                 </strong>
               </div>
               <span className="text-[10px] bg-indigo-200/60 text-indigo-900 px-2 py-0.5 rounded-lg font-bold">
-                {((students.filter((s) => s.program === 'Degree').length / (students.length || 1)) * 100).toFixed(0)}%
+                {((regularStudents.filter((s) => s.program === 'Degree').length / (regularStudents.length || 1)) * 100).toFixed(0)}%
               </span>
             </div>
           </div>

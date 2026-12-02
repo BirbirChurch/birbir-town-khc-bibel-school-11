@@ -111,12 +111,15 @@ export const StudentAnnouncementsManager: React.FC<StudentAnnouncementsManagerPr
 
   const targetStudentsWithEmail = useMemo(() => {
     return students
+      .filter((s) => s.graduationStatus !== 'DROPPED_OUT')
       .filter((s) => (targetProgram === 'ALL' ? true : s.program === targetProgram))
       .filter((s) => Boolean(s.email && s.email.trim()));
   }, [students, targetProgram]);
 
   const targetStudentsCount = useMemo(() => {
-    return students.filter((s) => (targetProgram === 'ALL' ? true : s.program === targetProgram)).length;
+    return students
+      .filter((s) => s.graduationStatus !== 'DROPPED_OUT')
+      .filter((s) => (targetProgram === 'ALL' ? true : s.program === targetProgram)).length;
   }, [students, targetProgram]);
 
   const applyTemplate = (
@@ -389,7 +392,7 @@ export const StudentAnnouncementsManager: React.FC<StudentAnnouncementsManagerPr
   }, [announcements, categoryFilter]);
 
   const studentsWithEmailTotal = useMemo(
-    () => students.filter((s) => Boolean(s.email && s.email.trim())).length,
+    () => students.filter((s) => s.graduationStatus !== 'DROPPED_OUT' && Boolean(s.email && s.email.trim())).length,
     [students]
   );
 

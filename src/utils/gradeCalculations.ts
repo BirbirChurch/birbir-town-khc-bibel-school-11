@@ -335,6 +335,29 @@ export function normalizeCourseAliasId(courseId: string): string {
   return courseId.replace('dip_2018_sem', 'dip_sem');
 }
 
+/**
+ * Checks whether a student is enrolled in a given course.
+ * - Dropped-out students (graduationStatus === 'DROPPED_OUT') are excluded from active class/course rosters unless includeDroppedOut is true.
+ * - Selective students (studyMode === 'SELECTIVE'): enrolled ONLY in courses explicitly listed in selectedCourseIds.
+ * - Regular students (default): enrolled in all courses of their program.
+ */
+export function isStudentEnrolledInCourse(
+  student: Student,
+  course: Pick<Course, 'id' | 'program'>,
+  includeDroppedOut = false
+): boolean {
+  if (!includeDroppedOut && student.graduationStatus === 'DROPPED_OUT') {
+    return false;
+  }
+  if (student.studyMode === 'SELECTIVE') {
+    const selected = student.selectedCourseIds;
+    if (!Array.isArray(selected) || selected.length === 0) return false;
+    const targetAlias = normalizeCourseAliasId(course.id);
+    return selected.some((cid) => cid === course.id || normalizeCourseAliasId(cid) === targetAlias);
+  }
+  return student.program === course.program;
+}
+
 export interface StudentPerformanceStats {
   gpa: number;
   rawGpa: number;
@@ -361,10 +384,16 @@ export function getStudentPerformanceStats(
 ): StudentPerformanceStats {
   const isCandidate = is2018CandidateStudent(student);
   const isDip2018 = is2018DiplomaEntrant(student);
+  const isSelective = student.studyMode === 'SELECTIVE';
 
   const seenAliasIds = new Set<string>();
   const studentCourses = allCourses.filter((c) => {
-    if (c.program !== student.program) return false;
+    if (isSelective) {
+      if (!isStudentEnrolledInCourse(student, c, true)) return false;
+    } else if (c.program !== student.program) {
+      return false;
+    }
+
     const cYear = c.academicYear || (c.schedule && c.schedule.includes('2018') ? '2018' : '2019');
     const cSem = c.semester || (c.schedule && c.schedule.includes('2ኛ') ? '2' : '1');
     const is2018Course =
@@ -374,7 +403,14 @@ export function getStudentPerformanceStats(
       c.id.startsWith('dip_sem2') ||
       c.id.startsWith('deg_p');
 
-    if (year === '2018') {
+    if (isSelective) {
+      if (year && year !== 'ALL') {
+        if (year === '2018' && !is2018Course) return false;
+        if (year !== '2018' && is2018Course) return false;
+        if (year !== '2018' && cYear !== year) return false;
+      }
+      if (sem && sem !== 'ALL' && cSem !== sem) return false;
+    } else if (year === '2018') {
       const isSem2 = sem === '2' || cSem === '2' || c.id.includes('sem2');
       if (isSem2 && !isDip2018) {
         return false;
@@ -487,7 +523,10 @@ export function rankStudentsByPerformance(
   year: string,
   sem: string
 ): RankedStudentEntry[] {
-  const enriched = studentsList.map((student) => ({
+  const rankableStudents = studentsList.filter(
+    (s) => s.graduationStatus !== 'DROPPED_OUT' && s.studyMode !== 'SELECTIVE'
+  );
+  const enriched = rankableStudents.map((student) => ({
     student,
     stats: getStudentPerformanceStats(student, allCourses, gradesRecord, year, sem)
   }));

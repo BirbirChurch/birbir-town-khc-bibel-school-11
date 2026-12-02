@@ -20,7 +20,8 @@ import {
 import {
   getCourseAssessmentItems,
   getCriterionScore,
-  calculateGradeDetails
+  calculateGradeDetails,
+  isStudentEnrolledInCourse
 } from '../utils/gradeCalculations.ts';
 import { OFFICIAL_GRADING_SCALE } from '../data/initialData.ts';
 import {
@@ -53,8 +54,8 @@ export const BatchScoreFillModal: React.FC<BatchScoreFillModalProps> = ({
   const { lang, t } = useLanguage();
   const criteria = useMemo(() => getCourseAssessmentItems(course), [course]);
   const enrolledStudents = useMemo(
-    () => students.filter((s) => s.program === course.program),
-    [students, course.program]
+    () => students.filter((s) => isStudentEnrolledInCourse(s, course)),
+    [students, course]
   );
 
   // Target selection: specific criterion ID, or 'TOTAL', or 'LETTER', or 'ALL_MAX'

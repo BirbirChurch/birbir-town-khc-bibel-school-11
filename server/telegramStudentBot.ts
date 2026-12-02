@@ -18,6 +18,7 @@ import {
   getEffectiveGradeValues,
   getStudentPerformanceStats,
   is2018DiplomaEntrant,
+  isStudentEnrolledInCourse,
   normalizeCourseAliasId,
   resolveGradeBreakdown
 } from '../src/utils/gradeCalculations.ts';
@@ -448,6 +449,49 @@ interface TermDescriptor {
 }
 
 function getAvailableTermsForStudent(student: Student, meta: BotMetaState, courses: Course[]): TermDescriptor[] {
+  if (student.studyMode === 'SELECTIVE') {
+    const map = new Map<string, Course>();
+    courses.forEach((c) => {
+      const alias = normalizeCourseAliasId(c.id);
+      if (!map.has(alias)) map.set(alias, c);
+    });
+    getInitial2018HistoricalCourses().forEach((c) => {
+      const alias = normalizeCourseAliasId(c.id);
+      if (!map.has(alias)) map.set(alias, c);
+    });
+
+    const termMap = new Map<string, TermDescriptor>();
+    Array.from(map.values()).forEach((c) => {
+      if (!isStudentEnrolledInCourse(student, c, true)) return;
+      const cYear = c.academicYear || (c.schedule && c.schedule.includes('2018') ? '2018' : '2019');
+      const cSem = c.semester || (c.schedule && c.schedule.includes('2ኛ') ? '2' : '1');
+      const id = `${cYear}_${cSem}`;
+      if (!termMap.has(id)) {
+        termMap.set(id, {
+          id,
+          year: cYear,
+          sem: cSem,
+          shortLabel: `${cYear} ${cSem}ኛ`,
+          fullLabel: `${cYear} ዓ/ም — ${cSem}ኛ ሴሚስተር (Selective)`,
+          isCumulative: false
+        });
+      }
+    });
+
+    const sorted = Array.from(termMap.values()).sort((a, b) => a.id.localeCompare(b.id));
+    if (sorted.length === 0) {
+      sorted.push({
+        id: '2019_1',
+        year: '2019',
+        sem: '1',
+        shortLabel: '2019 1ኛ',
+        fullLabel: '2019 ዓ/ም — 1ኛ ሴሚስተር (Selective)',
+        isCumulative: false
+      });
+    }
+    return sorted;
+  }
+
   const is2018Dip = is2018DiplomaEntrant(student);
   if (is2018Dip) {
     return [
@@ -545,15 +589,31 @@ function getCoursesForStudentTerm(
   year: string,
   sem: string
 ): Course[] {
+  const getCourseYear = (c: Course) =>
+    c.academicYear || (c.schedule && c.schedule.includes('2018') ? '2018' : '2019');
+  const getCourseSem = (c: Course) =>
+    c.semester || (c.schedule && c.schedule.includes('2ኛ') ? '2' : '1');
+
+  if (student.studyMode === 'SELECTIVE') {
+    const map = new Map<string, Course>();
+    allCourses.forEach((c) => {
+      const alias = normalizeCourseAliasId(c.id);
+      if (!map.has(alias)) map.set(alias, c);
+    });
+    getInitial2018HistoricalCourses().forEach((c) => {
+      const alias = normalizeCourseAliasId(c.id);
+      if (!map.has(alias)) map.set(alias, c);
+    });
+    return Array.from(map.values()).filter(
+      (c) => isStudentEnrolledInCourse(student, c, true) && getCourseYear(c) === year && getCourseSem(c) === sem
+    );
+  }
+
   const is2018Dip = is2018DiplomaEntrant(student);
   const is2019Entrant =
     student.admissionYear === '2019' ||
     (!is2018Dip && student.currentStudyYear === 1 && !student.priorDiploma && student.degreeTrack !== '2_YEAR');
 
-  const getCourseYear = (c: Course) =>
-    c.academicYear || (c.schedule && c.schedule.includes('2018') ? '2018' : '2019');
-  const getCourseSem = (c: Course) =>
-    c.semester || (c.schedule && c.schedule.includes('2ኛ') ? '2' : '1');
   const is2018Course = (c: Course) =>
     getCourseYear(c) === '2018' ||
     c.id.includes('2018') ||
@@ -672,6 +732,17 @@ function buildStudentGradeMessage(
     ? `${escapeHtml(student.name)} (${escapeHtml(student.nameEn)})`
     : escapeHtml(student.name);
 
+  const statusHeaderLines: string[] = [];
+  if (student.studyMode === 'SELECTIVE') {
+    statusHeaderLines.push(`🎯 <b>የትምህርት ሁኔታ:</b> ኮርስ መርጦ የሚወስድ (Selective)`);
+  }
+  if (student.graduationStatus === 'DROPPED_OUT') {
+    const dropInfo = [student.droppedOutDate, student.droppedOutReason].filter(Boolean).join(' — ');
+    statusHeaderLines.push(
+      `⚠️ <b>ሁኔታ:</b> ትምህርት ያቋረጠ (Dropped Out${dropInfo ? `: ${escapeHtml(dropInfo)}` : ''})`
+    );
+  }
+
   const released = isTermReleasedForStudent(student, selectedTerm, meta);
   if (!released) {
     return {
@@ -681,6 +752,7 @@ function buildStudentGradeMessage(
         `👤 <b>ተማሪ:</b> ${studentNameDisplay}`,
         `🆔 <b>መለያ ቁጥር:</b> <code>${escapeHtml(student.id)}</code>`,
         `🎓 <b>መርሐ ግብር:</b> ${escapeHtml(programAm)}`,
+        ...statusHeaderLines,
         `📅 <b>ሴሚስተር:</b> ${escapeHtml(selectedTerm.fullLabel)}`,
         ``,
         `🔒 <b>ውጤቱ ለጊዜው አልተለቀቀም / ታግዷል</b>`,
@@ -725,6 +797,7 @@ function buildStudentGradeMessage(
         `👤 <b>ተማሪ:</b> ${studentNameDisplay}`,
         `🆔 <b>መለያ ቁጥር:</b> <code>${escapeHtml(student.id)}</code>`,
         `🎓 <b>መርሐ ግብር:</b> ${escapeHtml(programAm)}`,
+        ...statusHeaderLines,
         `📊 <b>${escapeHtml(selectedTerm.fullLabel)}</b>`,
         ``,
         ...semLines,
@@ -785,6 +858,7 @@ function buildStudentGradeMessage(
     `👤 <b>ተማሪ:</b> ${studentNameDisplay}`,
     `🆔 <b>መለያ ቁጥር:</b> <code>${escapeHtml(student.id)}</code>`,
     `🎓 <b>መርሐ ግብር:</b> ${escapeHtml(programAm)}`,
+    ...statusHeaderLines,
     `📅 <b>ሴሚስተር:</b> ${escapeHtml(selectedTerm.fullLabel)}`,
     ``
   ];

@@ -54,6 +54,7 @@ import {
   getCriterionScore,
   getEffectiveGradeValues,
   getGradeKey,
+  isStudentEnrolledInCourse,
   resolveGradeBreakdown
 } from '../utils/gradeCalculations.ts';
 import { OFFICIAL_GRADING_SCALE } from '../data/initialData.ts';
@@ -156,7 +157,7 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = ({
       const yr = c.academicYear || (c.schedule && c.schedule.includes('2018') ? '2018' : '2019') || currentYear || '2019';
       const sem = c.semester || (c.schedule && c.schedule.includes('2ኛ') ? '2' : '1') || currentSemester || '1';
       map[c.id] = students.some((s) => {
-        if (s.program !== c.program) return false;
+        if (!isStudentEnrolledInCourse(s, c)) return false;
         const bd = resolveGradeBreakdown(grades, s.uid, c.id, yr, sem, s.id);
         return (
           (bd.p1 || 0) + (bd.p2 || 0) + (bd.mid || 0) + (bd.final || 0) + (bd.att || 0) > 0 ||
@@ -244,7 +245,7 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = ({
   const enrolledStudents = useMemo(
     () =>
       activeCourse
-        ? sortStudentsByAmharicName(students.filter((s) => s.program === activeCourse.program))
+        ? sortStudentsByAmharicName(students.filter((s) => isStudentEnrolledInCourse(s, activeCourse)))
         : [],
     [activeCourse, students]
   );
@@ -403,7 +404,7 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = ({
     const targetYear = course.academicYear || currentYear;
     const targetSem = course.semester || (course.schedule && course.schedule.includes('2ኛ') ? '2' : '1');
 
-    const enrolled = students.filter((s) => s.program === course.program);
+    const enrolled = students.filter((s) => isStudentEnrolledInCourse(s, course));
     const initial: Record<string, GradeBreakdown> = {};
 
     enrolled.forEach((s) => {

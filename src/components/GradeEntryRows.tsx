@@ -104,10 +104,22 @@ export const TeacherGradeDesktopRow: React.FC<TeacherRowProps> = React.memo(
         <td className="p-2 sm:p-2.5 font-mono text-slate-400 whitespace-nowrap">{rowIndex + 1}</td>
         <td className="p-2 sm:p-2.5 font-mono font-bold text-slate-800 whitespace-nowrap">{student.id}</td>
         <td
-          className="p-2 sm:p-2.5 font-bold text-slate-900 sticky left-0 z-10 bg-white shadow-[2px_0_5px_-2px_rgba(0,0,0,0.08)] max-w-[130px] sm:max-w-[220px] md:max-w-none truncate"
+          className="p-2 sm:p-2.5 font-bold text-slate-900 sticky left-0 z-10 bg-white shadow-[2px_0_5px_-2px_rgba(0,0,0,0.08)] max-w-[150px] sm:max-w-[240px] md:max-w-none"
           title={student.name}
         >
-          {student.name}
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span className="truncate">{student.name}</span>
+            {student.graduationStatus === 'DROPPED_OUT' && (
+              <span className="px-1.5 py-0.5 rounded-full text-[9px] font-black bg-rose-100 text-rose-800 border border-rose-300 shrink-0">
+                {t('ያቋረጠ', 'Drop')}
+              </span>
+            )}
+            {student.studyMode === 'SELECTIVE' && (
+              <span className="px-1.5 py-0.5 rounded-full text-[9px] font-black bg-violet-100 text-violet-800 border border-violet-300 shrink-0">
+                {t('መርጦ', 'Sel')}
+              </span>
+            )}
+          </div>
         </td>
 
         {activeItems.map((item, itemIdx) => {
@@ -229,7 +241,7 @@ interface StandardRowProps {
 
 export const StandardGradeDesktopRow: React.FC<StandardRowProps> = React.memo(
   ({ student, rowIndex, breakdown, criteria, onScoreChange, onCellKeyDown }) => {
-    const { lang } = useLanguage();
+    const { lang, t } = useLanguage();
     const g = breakdown || EMPTY_BREAKDOWN;
     const eff = getEffectiveGradeValues(g, criteria);
 
@@ -237,10 +249,22 @@ export const StandardGradeDesktopRow: React.FC<StandardRowProps> = React.memo(
       <tr className="hover:bg-slate-50">
         <td className="p-2 sm:p-2.5 font-mono font-bold text-slate-800 whitespace-nowrap">{student.id}</td>
         <td
-          className="p-2 sm:p-2.5 font-bold text-slate-900 sticky left-0 bg-white z-10 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.08)] max-w-[130px] sm:max-w-[220px] md:max-w-none truncate"
+          className="p-2 sm:p-2.5 font-bold text-slate-900 sticky left-0 bg-white z-10 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.08)] max-w-[150px] sm:max-w-[240px] md:max-w-none"
           title={student.name}
         >
-          {student.name}
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span className="truncate">{student.name}</span>
+            {student.graduationStatus === 'DROPPED_OUT' && (
+              <span className="px-1.5 py-0.5 rounded-full text-[9px] font-black bg-rose-100 text-rose-800 border border-rose-300 shrink-0">
+                {t('ያቋረጠ', 'Drop')}
+              </span>
+            )}
+            {student.studyMode === 'SELECTIVE' && (
+              <span className="px-1.5 py-0.5 rounded-full text-[9px] font-black bg-violet-100 text-violet-800 border border-violet-300 shrink-0">
+                {t('መርጦ', 'Sel')}
+              </span>
+            )}
+          </div>
         </td>
         {criteria.map((it, idx) => {
           const score = getCriterionScore(g, it.id, idx);

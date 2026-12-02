@@ -9,6 +9,7 @@ import {
   getEffectiveGradeValues,
   getGradeKey,
   is2018DiplomaEntrant,
+  isStudentEnrolledInCourse,
   rankStudentsByPerformance,
   resolveGradeBreakdown
 } from './gradeCalculations.ts';
@@ -125,7 +126,7 @@ function buildAutoCalculatingCourseWorkbook(
   }
 
   const lang = getCurrentLanguage();
-  const enrolled = sortStudentsByAmharicName(students.filter((s) => s.program === course.program));
+  const enrolled = sortStudentsByAmharicName(students.filter((s) => isStudentEnrolledInCourse(s, course)));
   const criteria = getCourseAssessmentItems(course);
   const totalWeight = criteria.reduce((sum, it) => sum + (Number(it.max) || 0), 0);
   const targetYear = course.academicYear || currentYear;
@@ -507,7 +508,7 @@ export function exportMasterGradesToExcel(
 
     // Relevant courses for this student group
     const relevantCourses = courses.filter((c) =>
-      studentList.some((s) => s.program === c.program)
+      studentList.some((s) => isStudentEnrolledInCourse(s, c))
     );
 
     const header = [
@@ -545,7 +546,7 @@ export function exportMasterGradesToExcel(
       ];
 
       relevantCourses.forEach((c) => {
-        if (c.program === s.program) {
+        if (isStudentEnrolledInCourse(s, c)) {
           const targetYear = c.academicYear || currentYear;
           const targetSem = c.semester || (c.schedule && c.schedule.includes('2ኛ') ? '2' : '1') || currentSemester;
           const g = resolveGradeBreakdown(grades, s.uid, c.id, targetYear, targetSem, s.id);
@@ -591,19 +592,34 @@ export function exportMasterGradesToExcel(
     return ws;
   };
 
-  // Sheet 1: Master All Students
-  const wsAll = buildSheet(students, tr('ጠቅላላ ተማሪዎች', 'All Students', lang));
+  const activeStudents = students.filter((s) => s.graduationStatus !== 'DROPPED_OUT');
+
+  // Sheet 1: Master All Students (only include SELECTIVE students if enrolled in >=1 course)
+  const masterStudents = activeStudents.filter(
+    (s) => s.studyMode !== 'SELECTIVE' || courses.some((c) => isStudentEnrolledInCourse(s, c))
+  );
+  const wsAll = buildSheet(masterStudents, tr('ጠቅላላ ተማሪዎች', 'All Students', lang));
   XLSX.utils.book_append_sheet(wb, wsAll, tr('አጠቃላይ_ውጤት', 'Master_Grades', lang));
 
   // Sheet 2: Degree Program
-  const degreeStudents = students.filter((s) => s.program === 'Degree');
+  const degreeCourses = courses.filter((c) => c.program === 'Degree');
+  const degreeStudents = activeStudents.filter((s) =>
+    s.studyMode === 'SELECTIVE'
+      ? degreeCourses.some((c) => isStudentEnrolledInCourse(s, c))
+      : s.program === 'Degree'
+  );
   if (degreeStudents.length > 0) {
     const wsDegree = buildSheet(degreeStudents, tr('የድግሪ ፕሮግራም', 'Degree Program', lang));
     XLSX.utils.book_append_sheet(wb, wsDegree, tr('ድግሪ_ተማሪዎች', 'Degree_Students', lang));
   }
 
   // Sheet 3: Diploma Program
-  const diplomaStudents = students.filter((s) => s.program === 'Diploma');
+  const diplomaCourses = courses.filter((c) => c.program === 'Diploma');
+  const diplomaStudents = activeStudents.filter((s) =>
+    s.studyMode === 'SELECTIVE'
+      ? diplomaCourses.some((c) => isStudentEnrolledInCourse(s, c))
+      : s.program === 'Diploma'
+  );
   if (diplomaStudents.length > 0) {
     const wsDiploma = buildSheet(diplomaStudents, tr('የዲፕሎማ ፕሮግራም', 'Diploma Program', lang));
     XLSX.utils.book_append_sheet(wb, wsDiploma, tr('ዲፕሎማ_ተማሪዎች', 'Diploma_Students', lang));
@@ -851,7 +867,7 @@ export async function parseExcelGradesFile(
   students: Student[]
 ): Promise<ParseExcelResult> {
   const lang = getCurrentLanguage();
-  const enrolled = students.filter((s) => s.program === course.program);
+  const enrolled = students.filter((s) => isStudentEnrolledInCourse(s, course));
   const targetStudents = enrolled.length > 0 ? enrolled : students;
   const existingCriteria = getCourseAssessmentItems(course);
 
@@ -1622,8 +1638,14 @@ export function exportMasterSemesterGradeSheetToExcel(
   const programsToExport = programFilter === 'ALL' ? ['Diploma', 'Degree'] : [programFilter];
 
   programsToExport.forEach((prog) => {
-    const progStudents = students.filter((s) => s.program === prog);
     const progCourses = courses.filter((c) => c.program === prog);
+    const progStudents = students.filter(
+      (s) =>
+        s.graduationStatus !== 'DROPPED_OUT' &&
+        (s.studyMode === 'SELECTIVE'
+          ? progCourses.some((c) => isStudentEnrolledInCourse(s, c))
+          : s.program === prog)
+    );
 
     const sheetName =
       prog === 'Diploma'
@@ -1703,9 +1725,12 @@ export function exportMasterSemesterGradeSheetToExcel(
       }
 
       const studyYearLabel = formatYearLevel(student.currentStudyYear || 1, lang);
+      const isDroppedOut = student.graduationStatus === 'DROPPED_OUT';
       const isCandidate = student.graduationStatus === 'CANDIDATE' || is2018DiplomaEntrant(student);
       const isGraduated = student.graduationStatus === 'GRADUATED';
-      const gradLabel = isGraduated
+      const gradLabel = isDroppedOut
+        ? formatGradStatus('DROPPED_OUT', lang)
+        : isGraduated
         ? formatGradStatus('GRADUATED', lang)
         : isCandidate
         ? tr('ተማራቂ (2019)', 'Candidate (2019)', lang)
@@ -1722,6 +1747,10 @@ export function exportMasterSemesterGradeSheetToExcel(
       let studentTotalCredits = 0;
 
       progCourses.forEach((c) => {
+        if (!isStudentEnrolledInCourse(student, c)) {
+          row.push('—');
+          return;
+        }
         const targetYear = c.academicYear || currentYear;
         const targetSem = c.semester || currentSemester;
         const g = resolveGradeBreakdown(effectiveGrades, student.uid, c.id, targetYear, targetSem, student.id);

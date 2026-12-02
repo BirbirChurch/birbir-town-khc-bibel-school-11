@@ -23,10 +23,12 @@ import {
   Lock,
   ShieldAlert,
   Edit3,
-  FileCode
+  FileCode,
+  Sparkles
 } from 'lucide-react';
 import { Course, GradeBreakdown, OfficialSignaturesConfig, ProgramType, Student } from '../types.ts';
-import { calculateGradeDetails, calculateStudentGPA, getCourseAssessmentItems, getCriterionScore, getEffectiveGradeValues, getGradeKey, rankStudentsByPerformance, RankedStudentEntry, resolveGradeBreakdown } from '../utils/gradeCalculations.ts';
+import { calculateGradeDetails, calculateStudentGPA, getCourseAssessmentItems, getCriterionScore, getEffectiveGradeValues, getGradeKey, isStudentEnrolledInCourse, rankStudentsByPerformance, RankedStudentEntry, resolveGradeBreakdown } from '../utils/gradeCalculations.ts';
+import { SelectiveStudentsManager } from './SelectiveStudentsManager.tsx';
 import { getCriterionColor } from './TeacherPortal.tsx';
 import { StandardGradeDesktopRow } from './GradeEntryRows.tsx';
 import { ExcelUploadModal } from './ExcelUploadModal.tsx';
@@ -68,6 +70,7 @@ interface RegistrarPortalProps {
   onToggleStudentPdfPrint?: () => void;
   onOpenReleaseManager?: () => void;
   onOpenAddStudent: () => void;
+  onOpenAddSelectiveStudent?: () => void;
   onOpenEditStudent?: (student: Student) => void;
   onOpenPhotoModal: (studentUid: string) => void;
   onSelectPrintTranscript: (student: Student) => void;
@@ -99,6 +102,7 @@ export const RegistrarPortal: React.FC<RegistrarPortalProps> = ({
   onToggleStudentPdfPrint,
   onOpenReleaseManager,
   onOpenAddStudent,
+  onOpenAddSelectiveStudent,
   onOpenEditStudent,
   onOpenPhotoModal,
   onSelectPrintTranscript,
@@ -114,11 +118,12 @@ export const RegistrarPortal: React.FC<RegistrarPortalProps> = ({
   onSaveCourses
 }) => {
   const { lang, t } = useLanguage();
-  const [activeTab, setActiveTab] = useState<'students' | 'teacher_assignments' | 'course_grades' | 'all_grades' | 'graduation'>('students');
+  const [activeTab, setActiveTab] = useState<'students' | 'selective_dropouts' | 'teacher_assignments' | 'course_grades' | 'all_grades' | 'graduation'>('students');
   const [searchTerm, setSearchTerm] = useState('');
   const [programFilter, setProgramFilter] = useState<'ALL' | ProgramType>('ALL');
   const [genderFilter, setGenderFilter] = useState<'ALL' | 'ወንድ' | 'ሴት'>('ALL');
   const [yearFilter, setYearFilter] = useState<'ALL' | number>('ALL');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'ACTIVE' | 'CANDIDATE' | 'GRADUATED'>('ALL');
   const [showStudentCredentialsModal, setShowStudentCredentialsModal] = useState(false);
   const [showJsonImportModal, setShowJsonImportModal] = useState(false);
   const [showStudentKeys, setShowStudentKeys] = useState<Record<string, boolean>>({});
@@ -135,7 +140,7 @@ export const RegistrarPortal: React.FC<RegistrarPortalProps> = ({
     [courses, selectedCourseId]
   );
   const enrolledStudents = React.useMemo(
-    () => (selectedCourse ? students.filter((s) => s.program === selectedCourse.program) : []),
+    () => (selectedCourse ? students.filter((s) => isStudentEnrolledInCourse(s, selectedCourse)) : []),
     [selectedCourse, students]
   );
 
@@ -332,8 +337,13 @@ export const RegistrarPortal: React.FC<RegistrarPortalProps> = ({
     []
   );
 
+  const regularStudents = React.useMemo(
+    () => students.filter((s) => s.graduationStatus !== 'DROPPED_OUT' && s.studyMode !== 'SELECTIVE'),
+    [students]
+  );
+
   const filteredStudents = React.useMemo(() => {
-    const list = students.filter((s) => {
+    const list = regularStudents.filter((s) => {
       const matchesSearch =
         s.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
         (s.nameEn || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -341,21 +351,25 @@ export const RegistrarPortal: React.FC<RegistrarPortalProps> = ({
       const matchesProg = programFilter === 'ALL' || s.program === programFilter;
       const matchesGender = genderFilter === 'ALL' || s.gender === genderFilter;
       const matchesYear = yearFilter === 'ALL' || (s.currentStudyYear || 1) === yearFilter;
-      return matchesSearch && matchesProg && matchesGender && matchesYear;
+      const matchesStatus =
+        statusFilter === 'ALL'
+          ? true
+          : (s.graduationStatus || 'ACTIVE') === statusFilter;
+      return matchesSearch && matchesProg && matchesGender && matchesYear && matchesStatus;
     });
     return sortStudentsByAmharicName(list);
-  }, [students, searchTerm, programFilter, genderFilter, yearFilter]);
+  }, [regularStudents, searchTerm, programFilter, genderFilter, yearFilter, statusFilter]);
 
 
-  const degreeCount = students.filter(s => s.program === 'Degree').length;
-  const diplomaCount = students.filter(s => s.program === 'Diploma').length;
+  const degreeCount = regularStudents.filter(s => s.program === 'Degree').length;
+  const diplomaCount = regularStudents.filter(s => s.program === 'Diploma').length;
 
   // Compute program-level ranks (breaking 4.00 / equal GPA ties by most A+ grades)
   const rankByUid = React.useMemo(() => {
     const map = new Map<string, RankedStudentEntry>();
     (['Degree', 'Diploma'] as ProgramType[]).forEach((prog) => {
       rankStudentsByPerformance(
-        students.filter((s) => s.program === prog),
+        regularStudents.filter((s) => s.program === prog),
         courses,
         grades,
         currentYear,
@@ -363,11 +377,11 @@ export const RegistrarPortal: React.FC<RegistrarPortalProps> = ({
       ).forEach((entry) => map.set(entry.student.uid, entry));
     });
     return map;
-  }, [students, courses, grades, currentYear, currentSemester]);
+  }, [regularStudents, courses, grades, currentYear, currentSemester]);
 
   // Export all students' roster + GPA as CSV (including UID, Name, Program, etc.)
   const handleExportRosterCSV = (exportAll = true) => {
-    const listToExport = exportAll ? students : filteredStudents;
+    const listToExport = exportAll ? regularStudents : filteredStudents;
     let csv = `\uFEFF${t('ተ.ቁ', 'No.')},${t('UID (የተማሪ ዩኒክ መለያ)', 'Student UID')},${t('የተማሪ ሙሉ ስም', 'Full Name')},${t('መለያ ቁጥር (ID)', 'Student ID')},${t('ፕሮግራም', 'Program')},${t('ጾታ', 'Gender')},${t('የትምህርት ዓመት', 'Study Year')},${t('የገቡበት ዓመት', 'Admission Year')},${t('የምረቃ ሁኔታ', 'Graduation Status')},${t('ስልክ ቁጥር', 'Phone')},${t(`የሴሚስተር GPA (${currentYear} ዓ.ም)`, `Semester GPA (${currentYear} E.C.)`)},${t('የA+ ብዛት', 'A+ Count')},${t('ደረጃ (Rank)', 'Rank')}\n`;
 
     sortStudentsByAmharicName(listToExport).forEach((s, idx) => {
@@ -405,13 +419,21 @@ export const RegistrarPortal: React.FC<RegistrarPortalProps> = ({
     });
     csv += `,${t('ጠቅላላ GPA', 'Overall GPA')},${t('የA+ ብዛት', 'A+ Count')},${t('ደረጃ (Rank)', 'Rank')}\n`;
 
-    students.forEach((s, idx) => {
+    const exportStudents = sortStudentsByAmharicName(
+      students.filter(
+        (s) =>
+          s.graduationStatus !== 'DROPPED_OUT' &&
+          (s.studyMode !== 'SELECTIVE' || courses.some((c) => isStudentEnrolledInCourse(s, c)))
+      )
+    );
+
+    exportStudents.forEach((s, idx) => {
       const rankEntry = rankByUid.get(s.uid);
       const gpa = rankEntry ? rankEntry.stats.gpaStr : calculateStudentGPA(s, courses, grades, currentYear, currentSemester);
       csv += `${idx + 1},"${s.id}","${formatStudentName(s, lang)}","${formatProgram(s.program, lang)}"`;
 
       courses.forEach((c) => {
-        if (c.program === s.program) {
+        if (isStudentEnrolledInCourse(s, c)) {
           const targetYear = c.academicYear || currentYear;
           const targetSem = c.semester || (c.schedule && c.schedule.includes('2ኛ') ? '2' : '1') || currentSemester;
           const g = resolveGradeBreakdown(grades, s.uid, c.id, targetYear, targetSem, s.id);
@@ -595,7 +617,26 @@ export const RegistrarPortal: React.FC<RegistrarPortalProps> = ({
           }`}
         >
           <Users className="w-4 h-4 shrink-0" />
-          <span>{t('የተማሪዎች ማህደር', 'Student Directory')} ({students.length})</span>
+          <span>{t('የተማሪዎች ማህደር', 'Student Directory')} ({regularStudents.length})</span>
+        </button>
+
+        <button
+          onClick={() => setActiveTab('selective_dropouts')}
+          className={`py-2.5 px-3.5 sm:px-4 text-xs font-bold rounded-t-xl transition-all border-b-2 flex items-center gap-2 whitespace-nowrap shrink-0 min-h-[44px] cursor-pointer ${
+            activeTab === 'selective_dropouts'
+              ? 'border-violet-700 text-violet-900 bg-white shadow-xs'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
+          }`}
+        >
+          <Sparkles className="w-4 h-4 text-violet-700 shrink-0" />
+          <span>{t('ኮርስ መራጮች & ያቋረጡ', 'Selective & Dropouts')}</span>
+          {(students.filter((s) => s.studyMode === 'SELECTIVE' && s.graduationStatus !== 'DROPPED_OUT').length > 0 ||
+            students.filter((s) => s.graduationStatus === 'DROPPED_OUT').length > 0) && (
+            <span className="bg-violet-600 text-white text-[10px] font-black px-1.5 py-0.5 rounded-full">
+              {students.filter((s) => s.studyMode === 'SELECTIVE' && s.graduationStatus !== 'DROPPED_OUT').length +
+                students.filter((s) => s.graduationStatus === 'DROPPED_OUT').length}
+            </span>
+          )}
         </button>
 
         <button
@@ -729,6 +770,17 @@ export const RegistrarPortal: React.FC<RegistrarPortalProps> = ({
                 <option value={3}>{formatYearLevel(3, lang)}</option>
               </select>
 
+              <select
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value as any)}
+                className="w-full sm:w-auto px-3 py-2 text-xs rounded-xl border border-slate-300 font-semibold bg-slate-50 cursor-pointer min-h-[40px]"
+              >
+                <option value="ALL">{t('ሁኔታ: ሁሉም', 'Status: All')}</option>
+                <option value="ACTIVE">{t('በመማር ላይ (Active)', 'Active')}</option>
+                <option value="CANDIDATE">{t('ተማራቂ (Candidate)', 'Candidate')}</option>
+                <option value="GRADUATED">{t('የተመረቀ (Graduated)', 'Graduated')}</option>
+              </select>
+
               <span className="col-span-2 sm:col-span-1 text-xs text-slate-500 font-medium text-right sm:text-left">
                 {t('የተገኙ:', 'Found:')} <strong className="text-slate-800">{filteredStudents.length}</strong>
               </span>
@@ -786,6 +838,16 @@ export const RegistrarPortal: React.FC<RegistrarPortalProps> = ({
                               <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-200 text-slate-700">
                                 {formatYearLevel(s.currentStudyYear || 1, lang)}
                               </span>
+                              {s.graduationStatus === 'DROPPED_OUT' && (
+                                <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-rose-100 text-rose-800 border border-rose-300">
+                                  ⚠️ {t('ያቋረጠ', 'Dropped Out')}
+                                </span>
+                              )}
+                              {s.studyMode === 'SELECTIVE' && (
+                                <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-violet-100 text-violet-800 border border-violet-300">
+                                  🎯 {t('መርጦ የሚወስድ', 'Selective')} ({s.selectedCourseIds?.length || 0})
+                                </span>
+                              )}
                             </div>
                           </div>
                         </div>
@@ -971,15 +1033,25 @@ export const RegistrarPortal: React.FC<RegistrarPortalProps> = ({
                             )}
                           </td>
                           <td className="p-3">
-                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                              s.graduationStatus === 'GRADUATED'
-                                ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
-                                : s.graduationStatus === 'CANDIDATE'
-                                ? 'bg-amber-100 text-amber-800 border border-amber-300'
-                                : 'bg-slate-100 text-slate-600'
-                            }`}>
-                              {formatGradStatus(s.graduationStatus || 'ACTIVE', lang)}
-                            </span>
+                            <div className="flex flex-col items-start gap-1">
+                              <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                s.graduationStatus === 'GRADUATED'
+                                  ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                                  : s.graduationStatus === 'CANDIDATE'
+                                  ? 'bg-amber-100 text-amber-800 border border-amber-300'
+                                  : s.graduationStatus === 'DROPPED_OUT'
+                                  ? 'bg-rose-100 text-rose-800 border border-rose-300 font-black'
+                                  : 'bg-slate-100 text-slate-600'
+                              }`}>
+                                {s.graduationStatus === 'DROPPED_OUT' ? '⚠️ ' : ''}
+                                {formatGradStatus(s.graduationStatus || 'ACTIVE', lang)}
+                              </span>
+                              {s.studyMode === 'SELECTIVE' && (
+                                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-violet-100 text-violet-800 border border-violet-300">
+                                  🎯 {t('መርጦ', 'Selective')} ({s.selectedCourseIds?.length || 0})
+                                </span>
+                              )}
+                            </div>
                           </td>
                           <td className="p-3">
                             <div className="flex items-center gap-1 font-mono text-xs">
@@ -1266,7 +1338,13 @@ export const RegistrarPortal: React.FC<RegistrarPortalProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {students.map((s) => {
+                {sortStudentsByAmharicName(
+                  students.filter(
+                    (s) =>
+                      s.graduationStatus !== 'DROPPED_OUT' &&
+                      (s.studyMode !== 'SELECTIVE' || courses.slice(0, 8).some((c) => isStudentEnrolledInCourse(s, c)))
+                  )
+                ).map((s) => {
                   const gpa = calculateStudentGPA(s, courses, grades, currentYear, currentSemester);
 
                   return (
@@ -1281,7 +1359,7 @@ export const RegistrarPortal: React.FC<RegistrarPortalProps> = ({
                         </span>
                       </td>
                       {courses.slice(0, 8).map((c) => {
-                        if (c.program === s.program) {
+                        if (isStudentEnrolledInCourse(s, c)) {
                           const targetYear = c.academicYear || currentYear;
                           const targetSem = c.semester || (c.schedule && c.schedule.includes('2ኛ') ? '2' : '1') || currentSemester;
                           const g = resolveGradeBreakdown(grades, s.uid, c.id, targetYear, targetSem, s.id);
@@ -1444,6 +1522,22 @@ export const RegistrarPortal: React.FC<RegistrarPortalProps> = ({
             );
           })()}
         </div>
+      )}
+
+      {/* TAB: Selective Course Students & Dropouts */}
+      {activeTab === 'selective_dropouts' && (
+        <SelectiveStudentsManager
+          students={students}
+          courses={courses}
+          grades={grades}
+          currentYear={currentYear}
+          currentSemester={currentSemester}
+          onUpdateStudents={onUpdateStudents || (() => {})}
+          onOpenAddSelectiveStudent={onOpenAddSelectiveStudent}
+          onOpenEditStudent={onOpenEditStudent}
+          onSelectPrintTranscript={onSelectPrintTranscript}
+          showNotify={showNotify}
+        />
       )}
 
       {/* TAB 5: Graduation Verification & Alumni Archive */}

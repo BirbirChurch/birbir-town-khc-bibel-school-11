@@ -13,7 +13,9 @@ export type ProgramType = 'Degree' | 'Diploma';
 
 export type DegreeTrackType = '2_YEAR' | '3_YEAR'; // 2_YEAR = ቅድመ-ዲፕሎማ ላላቸው (4 ሴሚስተር), 3_YEAR = መደበኛ (5-6 ሴሚስተር)
 
-export type GraduationStatus = 'ACTIVE' | 'CANDIDATE' | 'GRADUATED';
+export type GraduationStatus = 'ACTIVE' | 'CANDIDATE' | 'GRADUATED' | 'DROPPED_OUT';
+
+export type StudentStudyMode = 'REGULAR' | 'SELECTIVE';
 
 export interface Student {
   uid: string; // Unique identifier (e.g. 'dip_201901', 'deg_201901')
@@ -29,7 +31,11 @@ export interface Student {
   currentStudyYear?: number; // 1 = 1ኛ ዓመት, 2 = 2ኛ ዓመት, 3 = 3ኛ ዓመት
   degreeTrack?: DegreeTrackType; // ለድግሪ ተማሪዎች: የ2 ዓመት (ቀድሞ ዲፕሎማ ያላቸው) ወይስ መደበኛ የ3 ዓመት
   priorDiploma?: boolean; // ቀድሞ የመጽሐፍ ቅዱስ ዲፕሎማ አላቸው/የላቸውም
-  graduationStatus?: GraduationStatus; // ACTIVE (በመማር ላይ), CANDIDATE (ተማራቂ), GRADUATED (የተመረቀ)
+  studyMode?: StudentStudyMode; // 'REGULAR' (መደበኛ) ወይም 'SELECTIVE' (ኮርስ መርጦ የሚወስድ)
+  selectedCourseIds?: string[]; // ኮርስ መርጠው ለሚወስዱ ተማሪዎች የተመረጡ ኮርሶች መለያዎች
+  graduationStatus?: GraduationStatus; // ACTIVE (በመማር ላይ), CANDIDATE (ተማራቂ), GRADUATED (የተመረቀ), DROPPED_OUT (ያቋረጠ)
+  droppedOutDate?: string; // ትምህርት ያቋረጡበት ቀን / ሴሚስተር ማስታወሻ
+  droppedOutReason?: string; // ትምህርት ያቋረጡበት ምክንያት
   graduationYear?: string; // የተመረቁበት የትምህርት ዘመን (ዓ.ም)
   graduationSemester?: string; // የተመረቁበት ሴሚስተር
   graduationApprovedBy?: {

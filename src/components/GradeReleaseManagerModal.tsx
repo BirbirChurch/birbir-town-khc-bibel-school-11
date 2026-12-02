@@ -64,12 +64,20 @@ export const GradeReleaseManagerModal: React.FC<GradeReleaseManagerModalProps> =
   const [searchTerm, setSearchTerm] = useState('');
   const [programFilter, setProgramFilter] = useState<'ALL' | ProgramType>('ALL');
   const [statusFilter, setStatusFilter] = useState<
-    'ALL' | 'RELEASED' | 'HELD' | 'FULL_TRANSCRIPT_ALLOWED' | 'FULL_TRANSCRIPT_BLOCKED' | 'PRINT_ALLOWED' | 'PRINT_BLOCKED'
+    'ALL' | 'RELEASED' | 'HELD' | 'FULL_TRANSCRIPT_ALLOWED' | 'FULL_TRANSCRIPT_BLOCKED' | 'PRINT_ALLOWED' | 'PRINT_BLOCKED' | 'SELECTIVE'
   >('ALL');
+
+  const regularActiveStudents = useMemo(
+    () => students.filter((s) => s.graduationStatus !== 'DROPPED_OUT' && s.studyMode !== 'SELECTIVE'),
+    [students]
+  );
 
   // Filter students based on search and status (ordered in Amharic fidel sequence)
   const filteredStudents = useMemo(() => {
     const list = students.filter((s) => {
+      if (s.graduationStatus === 'DROPPED_OUT') return false;
+      if (statusFilter !== 'SELECTIVE' && s.studyMode === 'SELECTIVE') return false;
+
       const isGradeReleased = individualGradeRelease[s.uid] !== undefined
         ? individualGradeRelease[s.uid]
         : gradePublished;
@@ -97,13 +105,13 @@ export const GradeReleaseManagerModal: React.FC<GradeReleaseManagerModalProps> =
       else if (statusFilter === 'FULL_TRANSCRIPT_BLOCKED') matchesStatus = !isFullTranscriptAllowed;
       else if (statusFilter === 'PRINT_ALLOWED') matchesStatus = isPrintAllowed;
       else if (statusFilter === 'PRINT_BLOCKED') matchesStatus = !isPrintAllowed;
+      else if (statusFilter === 'SELECTIVE') matchesStatus = s.studyMode === 'SELECTIVE';
 
       return matchesSearch && matchesProgram && matchesStatus;
     });
 
     return sortStudentsByAmharicName(list);
   }, [
-
     students,
     individualGradeRelease,
     gradePublished,
@@ -116,17 +124,17 @@ export const GradeReleaseManagerModal: React.FC<GradeReleaseManagerModalProps> =
     statusFilter
   ]);
 
-  // Count metrics
-  const totalCount = students.length;
-  const gradeReleasedCount = students.filter(
+  // Count metrics (regular active students)
+  const totalCount = regularActiveStudents.length;
+  const gradeReleasedCount = regularActiveStudents.filter(
     (s) => (individualGradeRelease[s.uid] !== undefined ? individualGradeRelease[s.uid] : gradePublished) === true
   ).length;
 
-  const fullTranscriptAllowedCount = students.filter(
+  const fullTranscriptAllowedCount = regularActiveStudents.filter(
     (s) => (individualFullTranscriptRelease[s.uid] !== undefined ? individualFullTranscriptRelease[s.uid] : fullTranscriptPublished) === true
   ).length;
 
-  const printAllowedCount = students.filter(
+  const printAllowedCount = regularActiveStudents.filter(
     (s) => (individualPdfPrintAllowed[s.uid] !== undefined ? individualPdfPrintAllowed[s.uid] : studentPdfPrintAllowed) === true
   ).length;
 
@@ -374,6 +382,7 @@ export const GradeReleaseManagerModal: React.FC<GradeReleaseManagerModalProps> =
               <option value="FULL_TRANSCRIPT_BLOCKED">{t('ሙሉ ትራንስክሪፕት የታገዱ', 'Full Transcript Locked')}</option>
               <option value="PRINT_ALLOWED">{t('ፒዲኤፍ የተፈቀደላቸው', 'Print Allowed')}</option>
               <option value="PRINT_BLOCKED">{t('ፒዲኤፍ የታገዱ', 'Print Blocked')}</option>
+              <option value="SELECTIVE">{t('🎯 ኮርስ መርጠው የሚወስዱ', '🎯 Selective Course')}</option>
             </select>
           </div>
         </div>
@@ -455,6 +464,16 @@ export const GradeReleaseManagerModal: React.FC<GradeReleaseManagerModalProps> =
                               {student.graduationStatus === 'CANDIDATE' && (
                                 <span className="ml-1.5 text-[9px] bg-amber-100 text-amber-800 font-bold px-1.5 py-0.5 rounded border border-amber-300">
                                   {t('⭐ ተማራቂ', '⭐ Candidate')}
+                                </span>
+                              )}
+                              {student.graduationStatus === 'DROPPED_OUT' && (
+                                <span className="ml-1.5 text-[9px] bg-rose-100 text-rose-800 font-bold px-1.5 py-0.5 rounded border border-rose-300">
+                                  {t('⚠️ ያቋረጠ', '⚠️ Dropped Out')}
+                                </span>
+                              )}
+                              {student.studyMode === 'SELECTIVE' && (
+                                <span className="ml-1.5 text-[9px] bg-violet-100 text-violet-800 font-bold px-1.5 py-0.5 rounded border border-violet-300">
+                                  {t('🎯 መርጦ', '🎯 Selective')}
                                 </span>
                               )}
                             </div>
