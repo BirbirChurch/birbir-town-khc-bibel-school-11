@@ -326,7 +326,11 @@ function mergeCoursesWithPreloaded(remoteCourses?: Course[]): Course[] {
   });
   if (Array.isArray(remoteCourses)) {
     remoteCourses.forEach((c) => {
-      if (c && c.id) map.set(c.id, c);
+      if (c && c.id) {
+        const existing = map.get(c.id);
+        const teacher = String(c.teacher || '').trim() || existing?.teacher || '';
+        map.set(c.id, { ...c, teacher });
+      }
     });
   }
   return Array.from(map.values());
@@ -737,21 +741,21 @@ function buildStudentGradeMessage(
   const termCourses = getCoursesForStudentTerm(student, courses, grades, selectedTerm.year, selectedTerm.sem);
   const stats = getStudentPerformanceStats(student, termCourses, grades, selectedTerm.year, selectedTerm.sem);
 
-  const courseLines: string[] = [];
-  termCourses.forEach((course, idx) => {
+  const formatCourseLine = (course: Course, idx: number, compactTeacher = false): string => {
     const bd = resolveGradeBreakdown(grades, student.uid, course.id, selectedTerm.year, selectedTerm.sem, student.id);
     const eff = getEffectiveGradeValues(bd, getCourseAssessmentItems(course));
     const credits = course.credits || 3;
+    const teacherName = String(course.teacher || '').trim();
+    const teacherCompact = teacherName ? ` · 👨‍🏫 ${escapeHtml(teacherName)}` : '';
+    const teacherFull = teacherName ? `\n   👨‍🏫 መምህር: ${escapeHtml(teacherName)}` : '';
+
     if (eff.hasAny) {
-      courseLines.push(
-        `${idx + 1}. <b>${escapeHtml(course.name)}</b> (${credits} Cr)\n   ውጤት: <code>${eff.total.toFixed(1)}%</code> | <b>${escapeHtml(eff.letter)}</b> (${eff.points.toFixed(2)}) — ${escapeHtml(eff.desc)}`
-      );
-    } else {
-      courseLines.push(
-        `${idx + 1}. <b>${escapeHtml(course.name)}</b> (${credits} Cr)\n   ውጤት: <i>አልተሞላም (Pending)</i>`
-      );
+      return `${idx + 1}. <b>${escapeHtml(course.name)}</b> (${credits} Cr${compactTeacher ? teacherCompact : ''})\n   ውጤት: <code>${eff.total.toFixed(1)}%</code> | <b>${escapeHtml(eff.letter)}</b> (${eff.points.toFixed(2)}) — ${escapeHtml(eff.desc)}${compactTeacher ? '' : teacherFull}`;
     }
-  });
+    return `${idx + 1}. <b>${escapeHtml(course.name)}</b> (${credits} Cr${compactTeacher ? teacherCompact : ''})\n   ውጤት: <i>አልተሞላም (Pending)</i>${compactTeacher ? '' : teacherFull}`;
+  };
+
+  let courseLines: string[] = termCourses.map((course, idx) => formatCourseLine(course, idx, false));
 
   if (courseLines.length === 0) {
     courseLines.push(`<i>በዚህ ሴሚስተር የተመዘገቡ የትምህርት ዓይነቶች የሉም።</i>`);
@@ -775,24 +779,40 @@ function buildStudentGradeMessage(
       ? `⏳ በከፊል ተከፍሏል (ቀሪ: ${balance.toLocaleString('en-US')} ብር)`
       : `💳 አልተከፈለም (${expectedFee.toLocaleString('en-US')} ብር)`;
 
-  let fullText = [
+  const headerLines = [
     `🏫 <b>የብርብር ከተማ ቃለ ሕይወት መጽሐፍ ቅዱስ ትምህርት ቤት</b>`,
     `━━━━━━━━━━━━━━━━━━━━`,
     `👤 <b>ተማሪ:</b> ${studentNameDisplay}`,
     `🆔 <b>መለያ ቁጥር:</b> <code>${escapeHtml(student.id)}</code>`,
     `🎓 <b>መርሐ ግብር:</b> ${escapeHtml(programAm)}`,
     `📅 <b>ሴሚስተር:</b> ${escapeHtml(selectedTerm.fullLabel)}`,
-    ``,
-    ...courseLines,
+    ``
+  ];
+
+  const footerLines = [
     ``,
     `━━━━━━━━━━━━━━━━━━━━`,
     `📊 <b>የሴሚስተሩ GPA:</b> <code>${stats.gpaStr}</code>`,
     `📚 <b>ውጤት የተሞላባቸው ኮርሶች:</b> ${stats.gradedCourseCount}/${termCourses.length} | <b>ክሬዲት:</b> ${stats.totalCredits}`,
     `💰 <b>የሴሚስተር ክፍያ:</b> ${escapeHtml(feeStatusLabel)}`
-  ].join('\n');
+  ];
 
-  if (fullText.length > 3850) {
-    fullText = `${fullText.slice(0, 3800)}\n...`;
+  let fullText = [...headerLines, ...courseLines, ...footerLines].join('\n');
+
+  if (fullText.length > 3850 && termCourses.length > 0) {
+    courseLines = termCourses.map((course, idx) => formatCourseLine(course, idx, true));
+    fullText = [...headerLines, ...courseLines, ...footerLines].join('\n');
+  }
+
+  if (fullText.length > 3850 && courseLines.length > 1) {
+    while (courseLines.length > 1) {
+      courseLines.pop();
+      const candidate = [...headerLines, ...courseLines, '<i>...</i>', ...footerLines].join('\n');
+      if (candidate.length <= 3850) {
+        fullText = candidate;
+        break;
+      }
+    }
   }
 
   return { htmlText: fullText, keyboard };
