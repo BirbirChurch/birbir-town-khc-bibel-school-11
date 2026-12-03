@@ -990,7 +990,7 @@ export const DeanPortal: React.FC<DeanPortalProps> = ({
           }`}
         >
           <Megaphone className="w-4 h-4 text-amber-600 shrink-0" />
-          <span>{t('የተማሪ ማሳወቂያዎች', 'Student Notices')}</span>
+          <span>{t('ማሳወቂያዎች (ተማሪ/መምህር)', 'Notices (Students/Staff)')}</span>
           {announcements.filter((a) => a.active).length > 0 && (
             <span className="bg-amber-500 text-slate-950 text-[10px] font-black px-1.5 py-0.5 rounded-full">
               {announcements.filter((a) => a.active).length}
@@ -1046,6 +1046,8 @@ export const DeanPortal: React.FC<DeanPortalProps> = ({
           onOpenEditCourse={onOpenEditCourse}
           onDeleteCourse={onDeleteCourse}
           onBatchDeleteCourses={onBatchDeleteCourses}
+          onSaveCourses={onSaveCourses}
+          onSwitchSemester={onSemesterChange}
           onOpenAddTeacher={() => setShowAddTeacherModal(true)}
           onDownloadCourseGrades={handleDownloadCourseGrades}
           showNotify={showNotify}
@@ -1084,7 +1086,7 @@ export const DeanPortal: React.FC<DeanPortalProps> = ({
               >
                 {courses.map((c) => (
                   <option key={c.id} value={c.id}>
-                    [{formatProgram(c.program, lang)}] {formatCourseTitle(c.name, lang)} — {formatTeacherDisplay(c.teacher, lang)}
+                    [{c.academicYear || currentYear} • {formatSemester(c.semester || '1', lang)}] [{formatProgram(c.program, lang)}] {formatCourseTitle(c.name, lang)} — {formatTeacherDisplay(c.teacher, lang)}
                   </option>
                 ))}
               </select>
@@ -1814,10 +1816,12 @@ export const DeanPortal: React.FC<DeanPortalProps> = ({
         />
       )}
 
-      {/* TAB: Student Announcements & Email Broadcast Center */}
+      {/* TAB: Student & Teacher Announcements & Email Broadcast Center */}
       {activeTab === 'announcements' && (
         <StudentAnnouncementsManager
           students={students}
+          teacherProfiles={teacherProfiles}
+          teachers={teachers}
           announcements={announcements}
           currentYear={currentYear}
           currentSemester={currentSemester}

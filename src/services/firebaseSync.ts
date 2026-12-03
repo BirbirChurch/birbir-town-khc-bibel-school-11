@@ -1496,6 +1496,9 @@ function sanitizeSchoolAnnouncementPayload(ann: SchoolAnnouncement): SchoolAnnou
     updatedAtMs: Number.isFinite(ann.updatedAtMs) && ann.updatedAtMs > 0 ? ann.updatedAtMs : now
   };
 
+  if (ann.targetAudience === 'STUDENTS' || ann.targetAudience === 'TEACHERS' || ann.targetAudience === 'BOTH') {
+    out.targetAudience = ann.targetAudience;
+  }
   if (ann.dateRangeLabel) {
     out.dateRangeLabel = String(ann.dateRangeLabel).trim().slice(0, 160);
   }

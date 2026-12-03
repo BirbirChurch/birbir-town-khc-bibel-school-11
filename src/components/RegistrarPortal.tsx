@@ -1411,7 +1411,7 @@ export const RegistrarPortal: React.FC<RegistrarPortalProps> = ({
               >
                 {courses.map((c) => (
                   <option key={c.id} value={c.id}>
-                    [{formatProgram(c.program, lang)}] {formatCourseTitle(c.name, lang)} — {formatTeacherDisplay(c.teacher, lang)}
+                    [{c.academicYear || currentYear} • {formatSemester(c.semester || '1', lang)}] [{formatProgram(c.program, lang)}] {formatCourseTitle(c.name, lang)} — {formatTeacherDisplay(c.teacher, lang)}
                   </option>
                 ))}
               </select>

@@ -238,6 +238,7 @@
         "id": { "type": "string", "description": "Unique announcement document ID", "maxLength": 128 },
         "category": { "type": "string", "description": "Announcement category", "enum": ["REGISTRATION", "TUITION_PAYMENT", "CLASS_START", "GENERAL"] },
         "targetProgram": { "type": "string", "description": "Target student program", "enum": ["ALL", "Degree", "Diploma"] },
+        "targetAudience": { "type": "string", "description": "Intended audience (students, teachers, or both)", "enum": ["STUDENTS", "TEACHERS", "BOTH"] },
         "academicYear": { "type": "string", "description": "Ethiopian academic year", "maxLength": 16 },
         "semester": { "type": "string", "description": "Academic semester", "maxLength": 8 },
         "title": { "type": "string", "description": "Announcement headline", "maxLength": 200 },

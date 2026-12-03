@@ -118,7 +118,12 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
 
   const visibleAnnouncements = useMemo(() => {
     return announcements
-      .filter((a) => a.active && (a.targetProgram === 'ALL' || a.targetProgram === student.program))
+      .filter(
+        (a) =>
+          a.active &&
+          (!a.targetAudience || a.targetAudience === 'STUDENTS' || a.targetAudience === 'BOTH') &&
+          (a.targetProgram === 'ALL' || a.targetProgram === student.program)
+      )
       .sort((a, b) => {
         if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
         return (b.updatedAtMs || b.createdAtMs || 0) - (a.updatedAtMs || a.createdAtMs || 0);

@@ -21,11 +21,16 @@ import {
   Square,
   Trash,
   Mail,
-  Send
+  Send,
+  MoveRight,
+  BellRing,
+  Clock
 } from 'lucide-react';
 import { Course, ProgramType, TeacherProfile } from '../types.ts';
 import { SchoolEmailRecipient, sendSchoolEmailNotification } from '../utils/clientContext.ts';
 import { InstructorAssignmentEmailModal } from './InstructorAssignmentEmailModal.tsx';
+import { CourseSemesterPromoteModal } from './CourseSemesterPromoteModal.tsx';
+import { getCourseScheduleStatus } from '../utils/ethiopianCalendar.ts';
 import {
   buildTeacherScheduleSummaryEmail,
   findTeacherEmail
@@ -48,6 +53,8 @@ interface TeacherAllocationManagerProps {
   onOpenEditCourse: (course: Course) => void;
   onDeleteCourse: (courseId: string) => void;
   onBatchDeleteCourses?: (courseIds: string[]) => void;
+  onSaveCourses?: (updatedCourses: Course[]) => void;
+  onSwitchSemester?: (semester: string) => void;
   onOpenAddTeacher?: () => void;
   onDownloadCourseGrades?: (course: Course) => void;
   showNotify: (msg: string, type?: 'success' | 'error' | 'warning' | 'info') => void;
@@ -68,6 +75,8 @@ export const TeacherAllocationManager: React.FC<TeacherAllocationManagerProps> =
   onOpenEditCourse,
   onDeleteCourse,
   onBatchDeleteCourses,
+  onSaveCourses,
+  onSwitchSemester,
   onOpenAddTeacher,
   onDownloadCourseGrades,
   showNotify,
@@ -107,6 +116,85 @@ export const TeacherAllocationManager: React.FC<TeacherAllocationManagerProps> =
     initialYearFilter?: string;
     initialSemesterFilter?: string;
   } | null>(null);
+  const [isPromoteModalOpen, setIsPromoteModalOpen] = useState<boolean>(false);
+  const [promotePreselectedIds, setPromotePreselectedIds] = useState<string[]>([]);
+  const [isCheckingOneWeekReminders, setIsCheckingOneWeekReminders] = useState<boolean>(false);
+  const [lastReminderCheckNote, setLastReminderCheckNote] = useState<string>('');
+
+  const dueOneWeekCourses = useMemo(() => {
+    return courses.filter((c) => {
+      if (!c.teacher || c.teacher.includes('—') || !c.startDate) return false;
+      return getCourseScheduleStatus(c).isOneWeekWindow;
+    });
+  }, [courses]);
+
+  const handleRunOneWeekReminderCheckNow = async () => {
+    setIsCheckingOneWeekReminders(true);
+    try {
+      const resp = await fetch('/api/reminders/run-teacher-check', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' }
+      });
+      const json = (await resp.json().catch(() => null)) as {
+        ok?: boolean;
+        sentCount?: number;
+        alreadyRemindedCount?: number;
+        missingEmailCount?: number;
+        pendingConfigCount?: number;
+        dueThisWeekCount?: number;
+        emailConfigured?: boolean;
+        error?: string;
+      } | null;
+
+      if (!resp.ok || !json?.ok) {
+        showNotify(
+          t(
+            `የ1-ሳምንት ማስታወሻ ፍተሻ አልተሳካም፦ ${json?.error || `HTTP ${resp.status}`}`,
+            `1-week reminder check failed: ${json?.error || `HTTP ${resp.status}`}`
+          ),
+          'warning'
+        );
+        return;
+      }
+
+      if ((json.sentCount || 0) > 0) {
+        const msg = t(
+          `⏰ ትምህርት ሊጀመር 1 ሳምንት (≤7 ቀን) የቀራቸው ${json.sentCount} መምህራን ኢሜይል ተልኳል!`,
+          `⏰ Dispatched ${json.sentCount} one-week reminder email(s) to instructors!`
+        );
+        setLastReminderCheckNote(msg);
+        showNotify(msg, 'success');
+      } else if (!json.emailConfigured && (json.pendingConfigCount || 0) > 0) {
+        const msg = t(
+          `በ1 ሳምንት ውስጥ የሚጀምሩ ${json.dueThisWeekCount || 0} ኮርሶች አሉ፤ ነገር ግን የሰርቨር SMTP/Resend ኢሜይል አልተዋቀረም።`,
+          `${json.dueThisWeekCount || 0} course(s) start within 1 week, but server SMTP/Resend email is not configured.`
+        );
+        setLastReminderCheckNote(msg);
+        showNotify(msg, 'warning');
+      } else if ((json.dueThisWeekCount || 0) === 0) {
+        const msg = t(
+          '✓ በቀጣዮቹ 7 ቀናት ውስጥ የሚጀምሩ የተመደቡ ኮርሶች የሉም።',
+          '✓ No assigned courses are scheduled to start in the next 7 days.'
+        );
+        setLastReminderCheckNote(msg);
+        showNotify(msg, 'info');
+      } else {
+        const msg = t(
+          `✓ በ1 ሳምንት ውስጥ የሚጀምሩ ${json.dueThisWeekCount} ኮርሶች ተፈትሸዋል (${json.alreadyRemindedCount || 0} ቀደም ብለው ተልከዋል፣ ${json.missingEmailCount || 0} ኢሜይል የላቸውም)።`,
+          `✓ Checked ${json.dueThisWeekCount} course(s) due within 1 week (${json.alreadyRemindedCount || 0} already reminded, ${json.missingEmailCount || 0} missing email).`
+        );
+        setLastReminderCheckNote(msg);
+        showNotify(msg, 'info');
+      }
+    } catch {
+      showNotify(
+        t('ከሰርቨር ጋር መገናኘት አልተቻለም።', 'Could not reach server reminder endpoint.'),
+        'warning'
+      );
+    } finally {
+      setIsCheckingOneWeekReminders(false);
+    }
+  };
 
   const toggleAutoNotifyOnAssign = () => {
     setAutoNotifyOnAssign((prev) => {
@@ -577,6 +665,21 @@ export const TeacherAllocationManager: React.FC<TeacherAllocationManagerProps> =
               </button>
             )}
 
+            {allowEditDelete && onSaveCourses && (
+              <button
+                type="button"
+                onClick={() => {
+                  setPromotePreselectedIds(selectedCourseIds);
+                  setIsPromoteModalOpen(true);
+                }}
+                className="inline-flex items-center justify-center gap-1.5 bg-gradient-to-r from-teal-500 to-emerald-500 hover:from-teal-600 hover:to-emerald-600 text-white text-xs font-black px-3.5 py-2.5 min-h-[42px] rounded-xl shadow-md transition-all cursor-pointer flex-1 sm:flex-initial border border-emerald-300/40"
+                title={t('ኮርሶችን ወደ 2ኛ ሴሚስተር ያሻግሩ ወይም ከሥርዓተ-ትምህርት ያስገቡ', 'Promote or carry over courses to 2nd semester')}
+              >
+                <MoveRight className="w-4 h-4 text-amber-200 shrink-0" />
+                <span>{t('ወደ 2ኛ ሴሚስተር አሻግር', 'Promote to 2nd Sem')}</span>
+              </button>
+            )}
+
             {allowEditDelete && (
               <button
                 type="button"
@@ -768,8 +871,46 @@ export const TeacherAllocationManager: React.FC<TeacherAllocationManagerProps> =
           </div>
         </div>
 
-        {/* 2nd Semester Purge Banner when viewing or clearing 2nd semester */}
-        {secondSemesterCourses.length > 0 && allowEditDelete && (
+        {/* Automatic 1-Week Teacher Email Reminder Status Strip */}
+        <div className="p-3 bg-gradient-to-r from-amber-50 via-white to-emerald-50 rounded-2xl border border-amber-200 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2.5 text-xs">
+          <div className="flex items-start sm:items-center gap-2 text-slate-800">
+            <BellRing className={`w-4 h-4 shrink-0 mt-0.5 sm:mt-0 ${dueOneWeekCourses.length > 0 ? 'text-amber-600' : 'text-emerald-700'}`} />
+            <div>
+              <p className="font-bold text-slate-900">
+                {t(
+                  '⏰ ትምህርት ሊጀመር 1 ሳምንት ሲቀር ራስ-ሰር የመምህራን ኢሜይል ማስታወሻ',
+                  '⏰ Automated 1-Week-Prior Instructor Email Reminders'
+                )}{' '}
+                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-100 text-amber-950 border border-amber-300 ml-1">
+                  {dueOneWeekCourses.length} {t('በ7 ቀን ውስጥ', 'in 7 days')}
+                </span>
+              </p>
+              <p className="text-[11px] text-slate-600 mt-0.5">
+                {lastReminderCheckNote ||
+                  t(
+                    'ሲስተሙ በየ30 ደቂቃው የኮርሶችን መጀመሪያ ቀን በመፈተሽ 1–7 ቀን ሲቀራቸው ለተመደበው መምህር በራሱ ኢሜይል ይልካል።',
+                    'The server checks course start dates every 30 minutes and automatically emails instructors when 1–7 days remain.'
+                  )}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={isCheckingOneWeekReminders}
+            onClick={() => void handleRunOneWeekReminderCheckNow()}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 disabled:opacity-60 text-slate-950 text-[11px] font-black shadow-2xs cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <BellRing className="w-3.5 h-3.5" />
+            <span>
+              {isCheckingOneWeekReminders
+                ? t('በመፈተሽ ላይ...', 'Checking...')
+                : t('የ1-ሳምንት ኢሜይል አሁን ፈትሽ', 'Run 1-Week Check Now')}
+            </span>
+          </button>
+        </div>
+
+        {/* 2nd Semester Purge Banner when explicitly filtering 2nd semester */}
+        {semesterFilter === '2' && secondSemesterCourses.length > 0 && allowEditDelete && (
           <div className="p-3 bg-rose-50 rounded-2xl border border-rose-200 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 text-xs">
             <div className="flex items-center gap-2 text-rose-900 font-bold">
               <AlertTriangle className="w-4 h-4 text-rose-600 flex-shrink-0" />
@@ -833,6 +974,20 @@ export const TeacherAllocationManager: React.FC<TeacherAllocationManagerProps> =
                 {t('መድብ', 'Assign')}
               </button>
             </div>
+
+            {allowEditDelete && onSaveCourses && (
+              <button
+                type="button"
+                onClick={() => {
+                  setPromotePreselectedIds(selectedCourseIds);
+                  setIsPromoteModalOpen(true);
+                }}
+                className="bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold px-3.5 py-2 rounded-xl shadow-xs transition-colors flex items-center gap-1.5 cursor-pointer"
+              >
+                <MoveRight className="w-4 h-4 text-amber-300" />
+                <span>{t('ወደ 2ኛ ሴሚስተር አሻግር', 'Promote to 2nd Sem')} ({selectedCourseIds.length})</span>
+              </button>
+            )}
 
             {allowEditDelete && (
               <button
@@ -908,7 +1063,7 @@ export const TeacherAllocationManager: React.FC<TeacherAllocationManagerProps> =
           {/* Mobile Course Allocation Cards (md:hidden) */}
           <div className="md:hidden space-y-3">
             {filteredCourses.length === 0 ? (
-              <div className="p-8 text-center space-y-2 border border-slate-200 rounded-2xl bg-slate-50">
+              <div className="p-8 text-center space-y-3 border border-slate-200 rounded-2xl bg-slate-50">
                 <BookOpen className="w-10 h-10 text-slate-300 mx-auto" />
                 <p className="text-xs text-slate-500 font-bold">
                   {t(
@@ -916,11 +1071,25 @@ export const TeacherAllocationManager: React.FC<TeacherAllocationManagerProps> =
                     `No courses found for selected filter (Year: ${yearFilter}, Semester: ${semesterFilter}).`
                   )}
                 </p>
+                {semesterFilter === '2' && allowEditDelete && onSaveCourses && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPromotePreselectedIds([]);
+                      setIsPromoteModalOpen(true);
+                    }}
+                    className="inline-flex items-center gap-1.5 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold px-4 py-2 rounded-xl shadow-xs cursor-pointer"
+                  >
+                    <MoveRight className="w-4 h-4 text-amber-300" />
+                    <span>{t('ኮርሶችን ወደ 2ኛ ሴሚስተር አሻግር', 'Promote Courses to 2nd Semester')}</span>
+                  </button>
+                )}
               </div>
             ) : (
               filteredCourses.map((c, idx) => {
                 const isUnassigned = !c.teacher || c.teacher === 'አልተመደበም (—)' || c.teacher.trim() === '';
                 const isChecked = selectedCourseIds.includes(c.id);
+                const schedStatus = getCourseScheduleStatus(c);
                 return (
                   <div
                     key={c.id}
@@ -951,9 +1120,29 @@ export const TeacherAllocationManager: React.FC<TeacherAllocationManagerProps> =
                             </span>
                           </div>
                           <h5 className="font-bold text-slate-900 text-sm leading-snug">{formatCourseTitle(c.name, lang)}</h5>
-                          <p className="text-[11px] text-slate-500 mt-0.5">
-                            {c.code ? `${c.code} • ` : ''}{c.schedule ? formatSchedule(c.schedule, lang) : t('ቀን/ሰሌዳ አልተወሰነም', 'Schedule TBD')}
+                          <p className="text-[11px] text-slate-600 mt-0.5">
+                            {c.code ? `${c.code} • ` : ''}
+                            {schedStatus.hasStructuredSchedule
+                              ? lang === 'en'
+                                ? schedStatus.summaryLineEn
+                                : schedStatus.summaryLineAm
+                              : c.schedule
+                              ? formatSchedule(c.schedule, lang)
+                              : t('ቀን/ሰሌዳ አልተወሰነም', 'Schedule TBD')}
                           </p>
+                          {schedStatus.countdownAm && (
+                            <span
+                              className={`inline-flex items-center gap-1 mt-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                                schedStatus.isOneWeekWindow
+                                  ? 'bg-amber-100 text-amber-950 border-amber-300'
+                                  : schedStatus.phase === 'TODAY'
+                                  ? 'bg-rose-100 text-rose-900 border-rose-300'
+                                  : 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                              }`}
+                            >
+                              {lang === 'en' ? schedStatus.countdownEn : schedStatus.countdownAm}
+                            </span>
+                          )}
                         </div>
                       </div>
                       {isUnassigned ? (
@@ -1072,12 +1261,27 @@ export const TeacherAllocationManager: React.FC<TeacherAllocationManagerProps> =
                         )}
                       </p>
                       {semesterFilter === '2' && (
-                        <p className="text-[11px] text-emerald-700 font-semibold">
-                          {t(
-                            '✓ በ2ኛ ሴሚስተር ምንም የትምህርት ዓይነት አልተመዘገበም (ባዶ ነው)።',
-                            '✓ No courses registered in 2nd Semester (empty).'
+                        <div className="space-y-2 pt-1">
+                          <p className="text-[11px] text-emerald-700 font-semibold">
+                            {t(
+                              '✓ በ2ኛ ሴሚስተር ምንም የትምህርት ዓይነት አልተመዘገበም (ባዶ ነው)።',
+                              '✓ No courses registered in 2nd Semester yet.'
+                            )}
+                          </p>
+                          {allowEditDelete && onSaveCourses && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setPromotePreselectedIds([]);
+                                setIsPromoteModalOpen(true);
+                              }}
+                              className="inline-flex items-center gap-1.5 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold px-4 py-2 rounded-xl shadow-xs cursor-pointer transition-colors"
+                            >
+                              <MoveRight className="w-4 h-4 text-amber-300" />
+                              <span>{t('ከ1ኛ ሴሚስተር ወይም ከሥርዓተ-ትምህርት ወደ 2ኛ ሴሚስተር አሻግር', 'Promote / Import Courses into 2nd Semester')}</span>
+                            </button>
                           )}
-                        </p>
+                        </div>
                       )}
                     </td>
                   </tr>
@@ -1123,8 +1327,42 @@ export const TeacherAllocationManager: React.FC<TeacherAllocationManagerProps> =
                             )}
                           </div>
                         </td>
-                        <td className="p-3 font-semibold text-amber-900 bg-amber-50/40 rounded">
-                          {c.schedule ? formatSchedule(c.schedule, lang) : t('አልተወሰነም', 'TBD')}
+                        <td className="p-3 font-semibold text-amber-950 bg-amber-50/40 rounded max-w-[260px]">
+                          {(() => {
+                            const st = getCourseScheduleStatus(c);
+                            return (
+                              <div className="space-y-1">
+                                <div className="leading-snug">
+                                  {st.hasStructuredSchedule
+                                    ? lang === 'en'
+                                      ? st.summaryLineEn
+                                      : st.summaryLineAm
+                                    : c.schedule
+                                    ? formatSchedule(c.schedule, lang)
+                                    : t('አልተወሰነም', 'TBD')}
+                                </div>
+                                {st.timeDualAm && !st.summaryLineAm.includes(st.timeDualAm) && (
+                                  <div className="text-[10px] text-slate-600 flex items-center gap-1">
+                                    <Clock className="w-3 h-3 shrink-0" />
+                                    <span>{lang === 'en' ? st.timeDualEn : st.timeDualAm}</span>
+                                  </div>
+                                )}
+                                {st.countdownAm && (
+                                  <span
+                                    className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                                      st.isOneWeekWindow
+                                        ? 'bg-amber-100 text-amber-950 border-amber-300'
+                                        : st.phase === 'TODAY'
+                                        ? 'bg-rose-100 text-rose-900 border-rose-300'
+                                        : 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                    }`}
+                                  >
+                                    {lang === 'en' ? st.countdownEn : st.countdownAm}
+                                  </span>
+                                )}
+                              </div>
+                            );
+                          })()}
                         </td>
                         <td className="p-3 text-center font-black text-amber-700 font-mono text-sm">
                           {c.credits || 3}
@@ -1325,48 +1563,63 @@ export const TeacherAllocationManager: React.FC<TeacherAllocationManagerProps> =
                           )}
                         </p>
                       ) : (
-                        <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
-                          {assignedList.map((c) => (
-                            <div
-                              key={c.id}
-                              className="flex justify-between items-center bg-white p-2.5 rounded-xl border border-slate-200 shadow-2xs text-xs"
-                            >
-                              <div className="flex items-center gap-2 min-w-0 flex-1">
-                                <span
-                                  className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${
-                                    c.program === 'Degree'
-                                      ? 'bg-indigo-100 text-indigo-800'
-                                      : 'bg-emerald-100 text-emerald-800'
-                                  }`}
-                                >
-                                  {formatProgram(c.program, lang)}
-                                </span>
-                                <span className="font-bold text-slate-800 truncate">{formatCourseTitle(c.name, lang)}</span>
-                                <span className="text-[10px] text-amber-800 font-mono font-bold whitespace-nowrap">
-                                  ({c.credits || 3} {t('ክሬዲት', 'Cr')})
-                                </span>
-                              </div>
+                        <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
+                          {assignedList.map((c) => {
+                            const st = getCourseScheduleStatus(c);
+                            return (
+                              <div
+                                key={c.id}
+                                className="flex justify-between items-center bg-white p-2.5 rounded-xl border border-slate-200 shadow-2xs text-xs gap-2"
+                              >
+                                <div className="min-w-0 flex-1 space-y-0.5">
+                                  <div className="flex items-center gap-2 min-w-0">
+                                    <span
+                                      className={`px-1.5 py-0.5 rounded text-[9px] font-bold shrink-0 ${
+                                        c.program === 'Degree'
+                                          ? 'bg-indigo-100 text-indigo-800'
+                                          : 'bg-emerald-100 text-emerald-800'
+                                      }`}
+                                    >
+                                      {formatProgram(c.program, lang)}
+                                    </span>
+                                    <span className="font-bold text-slate-800 truncate">{formatCourseTitle(c.name, lang)}</span>
+                                    <span className="text-[10px] text-amber-800 font-mono font-bold whitespace-nowrap shrink-0">
+                                      ({c.credits || 3} {t('ክሬዲት', 'Cr')})
+                                    </span>
+                                  </div>
+                                  <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-500">
+                                    <span className="truncate">
+                                      🗓 {st.hasStructuredSchedule ? (lang === 'en' ? st.summaryLineEn : st.summaryLineAm) : c.schedule ? formatSchedule(c.schedule, lang) : t('ቀን አልተወሰነም', 'Schedule TBD')}
+                                    </span>
+                                    {st.countdownAm && (
+                                      <span className={`px-1.5 py-0.2 rounded font-bold ${st.isOneWeekWindow ? 'bg-amber-100 text-amber-900' : 'bg-emerald-50 text-emerald-800'}`}>
+                                        {lang === 'en' ? st.countdownEn : st.countdownAm}
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
 
-                              <div className="flex items-center gap-1">
-                                <button
-                                  type="button"
-                                  onClick={() => onOpenEditCourse(c)}
-                                  className="p-1 text-blue-600 hover:bg-blue-50 rounded cursor-pointer"
-                                  title={t('ኮርስ አስተካክል', 'Edit course')}
-                                >
-                                  <Edit className="w-3.5 h-3.5" />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleTeacherSelectChange(c.id, 'አልተመደበም (—)')}
-                                  className="ml-1 px-2 py-1 text-[10px] font-bold text-rose-700 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer border border-rose-200 whitespace-nowrap"
-                                  title={t('ይህን ኮርስ ከመምህሩ አስነሳ', 'Unassign this course')}
-                                >
-                                  {t('ከኮርስ አስነሳ', 'Unassign')}
-                                </button>
+                                <div className="flex items-center gap-1 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => onOpenEditCourse(c)}
+                                    className="p-1 text-blue-600 hover:bg-blue-50 rounded cursor-pointer"
+                                    title={t('ኮርስ አስተካክል', 'Edit course')}
+                                  >
+                                    <Edit className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleTeacherSelectChange(c.id, 'አልተመደበም (—)')}
+                                    className="ml-1 px-2 py-1 text-[10px] font-bold text-rose-700 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer border border-rose-200 whitespace-nowrap"
+                                    title={t('ይህን ኮርስ ከመምህሩ አስነሳ', 'Unassign this course')}
+                                  >
+                                    {t('ከኮርስ አስነሳ', 'Unassign')}
+                                  </button>
+                                </div>
                               </div>
-                            </div>
-                          ))}
+                            );
+                          })}
                         </div>
                       )}
                     </div>
@@ -1537,6 +1790,29 @@ export const TeacherAllocationManager: React.FC<TeacherAllocationManagerProps> =
           senderName={senderName}
           senderRole={senderRole}
           onClose={() => setSelectiveEmailState(null)}
+          showNotify={showNotify}
+        />
+      )}
+
+      {/* Course Promotion / Transition to 2nd Semester Modal */}
+      {onSaveCourses && (
+        <CourseSemesterPromoteModal
+          isOpen={isPromoteModalOpen}
+          onClose={() => setIsPromoteModalOpen(false)}
+          courses={courses}
+          preselectedCourseIds={promotePreselectedIds}
+          currentYear={currentYear}
+          currentSemester={currentSemester}
+          availableYears={availableYears}
+          initialSourceYear={yearFilter}
+          initialSourceSemester={semesterFilter === '2' ? '1' : semesterFilter}
+          onSaveCourses={onSaveCourses}
+          onSwitchSemester={onSwitchSemester}
+          onPromotionComplete={(targetYr, targetSem) => {
+            setYearFilter(targetYr);
+            setSemesterFilter(targetSem);
+            setSelectedCourseIds([]);
+          }}
           showNotify={showNotify}
         />
       )}

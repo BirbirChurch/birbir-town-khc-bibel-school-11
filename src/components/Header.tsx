@@ -4,6 +4,7 @@ import { CurrentUser } from '../types.ts';
 import { FirebaseConnectionReport } from '../services/firebaseSync.ts';
 import { CHURCH_LOGO } from '../assets/logo.ts';
 import { useLanguage, formatRole, formatSemester } from '../utils/i18n.tsx';
+import { DualCalendarClockBar } from './DualCalendarClockBar.tsx';
 
 interface HeaderProps {
   currentUser: CurrentUser | null;
@@ -548,6 +549,9 @@ export const Header: React.FC<HeaderProps> = ({
               </div>
             </div>
           )}
+
+          {/* Live Dual Calendar & Clock (Ethiopian & Gregorian) */}
+          <DualCalendarClockBar />
         </div>
       </header>
 

@@ -7,13 +7,26 @@ import nodemailer from 'nodemailer';
 import dotenv from 'dotenv';
 import {
   diagnoseAndTestTelegramStudentBot,
+  ensureTelegramStudentBotRunning,
   getTelegramStudentBotStatus,
   getTelegramWebhookSecretToken,
   handleTelegramUpdate,
   startTelegramStudentBot
 } from './server/telegramStudentBot.ts';
+import {
+  runOneWeekTeacherReminderCheck,
+  startTeacherReminderScheduler
+} from './server/teacherReminderScheduler.ts';
 
 dotenv.config();
+
+// Keep the 24/7 server & Telegram bot alive through transient network/socket errors
+process.on('unhandledRejection', (reason) => {
+  console.warn('[Server 24/7 Guard] Unhandled promise rejection (process kept alive):', reason);
+});
+process.on('uncaughtException', (err) => {
+  console.error('[Server 24/7 Guard] Uncaught exception (process kept alive):', err);
+});
 
 const PORT = Number(process.env.PORT || 3000);
 const DEFAULT_ADMIN_ALERT_EMAIL = (process.env.ADMIN_ALERT_EMAIL || 'gela.desta@gmail.com').trim();
@@ -694,9 +707,27 @@ app.get('/api/security/telegram-status', (_req: Request, res: Response) => {
   res.json(getTelegramProviderConfig());
 });
 
-// API: Check Student Grade Lookup Telegram Bot runtime status (no token leakage)
+// API: 24/7 Liveness Healthcheck & Auto-Healing Bot Supervisor
+app.get('/api/health', async (_req: Request, res: Response) => {
+  if (getStudentBotToken()) {
+    await ensureTelegramStudentBotRunning(getStudentBotToken).catch(() => null);
+  }
+  res.json({
+    ok: true,
+    status: 'UP',
+    uptimeSeconds: Math.floor(process.uptime()),
+    timestamp: new Date().toISOString(),
+    telegramBot: getTelegramStudentBotStatus()
+  });
+});
+
+// API: Check Student Grade Lookup Telegram Bot runtime status (no token leakage, auto-heals if idle)
 app.get('/api/telegram/bot-status', (_req: Request, res: Response) => {
-  res.json(getTelegramStudentBotStatus());
+  const status = getTelegramStudentBotStatus();
+  if (!status.running && getStudentBotToken()) {
+    void ensureTelegramStudentBotRunning(getStudentBotToken).catch(() => null);
+  }
+  res.json(status);
 });
 
 // API: Run Student Bot diagnostics, clear stale webhook if needed, verify Firestore & optionally send test message
@@ -1192,6 +1223,48 @@ app.post('/api/communications/send-email', async (req: Request, res: Response) =
   });
 });
 
+// API: Inspect upcoming 1-week course reminder window for instructors (safe masked preview)
+app.get('/api/reminders/teacher-status', async (_req: Request, res: Response) => {
+  try {
+    const summary = await runOneWeekTeacherReminderCheck({
+      sendServerEmail,
+      getEmailProviderConfig,
+      dryRun: true
+    });
+    res.json({ ok: true, ...summary });
+  } catch (err: unknown) {
+    res.status(500).json({
+      ok: false,
+      error: err instanceof Error ? err.message : 'Reminder check failed'
+    });
+  }
+});
+
+// API: Manually run 1-week-prior instructor email reminder check now (rate-limited)
+app.post('/api/reminders/run-teacher-check', async (req: Request, res: Response) => {
+  const clientIp = extractClientIp(req);
+  if (!checkTestRateLimit(clientIp || 'reminder-run', 'email')) {
+    res.status(429).json({
+      ok: false,
+      error: 'Too many manual reminder checks. Please wait a few minutes.'
+    });
+    return;
+  }
+  try {
+    const summary = await runOneWeekTeacherReminderCheck({
+      sendServerEmail,
+      getEmailProviderConfig,
+      dryRun: false
+    });
+    res.json({ ok: true, ...summary });
+  } catch (err: unknown) {
+    res.status(500).json({
+      ok: false,
+      error: err instanceof Error ? err.message : 'Reminder run failed'
+    });
+  }
+});
+
 async function startServer() {
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
@@ -1211,6 +1284,17 @@ async function startServer() {
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`Server running on http://0.0.0.0:${PORT}`);
     void startTelegramStudentBot(getStudentBotToken);
+    startTeacherReminderScheduler({ sendServerEmail, getEmailProviderConfig });
+
+    // 24/7 supervisor interval: ensure bot remains active & keep local HTTP listener warm
+    setInterval(() => {
+      if (getStudentBotToken()) {
+        void ensureTelegramStudentBotRunning(getStudentBotToken).catch(() => null);
+      }
+      const keepAliveTarget =
+        (process.env.TELEGRAM_KEEPALIVE_URL || '').trim() || `http://127.0.0.1:${PORT}/api/health`;
+      void fetch(keepAliveTarget, { signal: AbortSignal.timeout(5000) }).catch(() => null);
+    }, 4 * 60 * 1000);
   });
 }
 

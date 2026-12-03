@@ -8,10 +8,11 @@ import type {
   SchoolAnnouncement,
   SemesterReleaseConfig,
   Student,
-  StudentFeePayment
+  StudentFeePayment,
+  TeacherProfile
 } from '../src/types.ts';
 import { getDefaultSemesterFee } from '../src/types.ts';
-import { PRELOADED_COURSES, PRELOADED_STUDENTS } from '../src/data/initialData.ts';
+import { PRELOADED_COURSES, PRELOADED_STUDENTS, PRELOADED_TEACHERS } from '../src/data/initialData.ts';
 import { getInitial2018HistoricalCourses } from '../src/data/curriculumCourses.ts';
 import {
   getCourseAssessmentItems,
@@ -25,9 +26,16 @@ import {
 import {
   doesFirstNameMatchStudent,
   doesFullNameMatchStudent,
+  normalizeAmharicForComparison,
+  normalizeEnglishNamePhonetic,
   normalizeStudentIdentityRecord,
-  stripProgramPrefixFromId
+  stripProgramPrefixFromId,
+  transliterateAmharicNameToEnglish
 } from '../src/utils/studentIdentity.ts';
+import {
+  buildDualCalendarSnapshot,
+  getCourseScheduleStatus
+} from '../src/utils/ethiopianCalendar.ts';
 
 const PRELOADED_STUDENTS_BY_UID = new Map<string, Student>(PRELOADED_STUDENTS.map((s) => [s.uid, s]));
 
@@ -44,15 +52,18 @@ interface BotMetaState {
   individualGradeRelease?: Record<string, boolean>;
   currentYear: string;
   currentSemester: string;
+  teachers?: string[];
 }
 
-interface SystemDataSnapshot {
+export interface SystemDataSnapshot {
   meta: BotMetaState;
   students: Student[];
   courses: Course[];
   grades: Record<string, GradeBreakdown>;
   feePayments: StudentFeePayment[];
   announcements: SchoolAnnouncement[];
+  teachers: string[];
+  teacherProfiles: TeacherProfile[];
   loadedAtMs: number;
 }
 
@@ -70,12 +81,17 @@ export interface TelegramStudentBotStatus {
   totalUpdatesProcessed?: number;
   lastReplyAt?: string;
   lastReplyOk?: boolean;
+  startedAt?: string;
+  uptimeSeconds?: number;
+  autoRestartCount?: number;
+  watchdogActive?: boolean;
   firestoreStats?: {
     students: number;
     courses: number;
     gradesKeys: number;
     announcements: number;
     feePayments: number;
+    teachers?: number;
     lastLoadedAt?: string;
     lastFirestoreError?: string;
   };
@@ -337,6 +353,32 @@ function mergeCoursesWithPreloaded(remoteCourses?: Course[]): Course[] {
   return Array.from(map.values());
 }
 
+const UNASSIGNED_TEACHER_MARKERS = new Set(['አልተመደበም (—)', 'አልተመደበም', 'unassigned', 'none', '—', '-']);
+
+function collectAllTeacherNames(
+  metaTeachers?: string[],
+  courses?: Course[],
+  profiles?: TeacherProfile[]
+): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  const add = (raw?: string | null) => {
+    const clean = String(raw || '').trim();
+    if (!clean) return;
+    if (UNASSIGNED_TEACHER_MARKERS.has(clean.toLowerCase()) || clean.includes('አልተመደበም')) return;
+    const key = clean.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(clean);
+    }
+  };
+  if (Array.isArray(metaTeachers)) metaTeachers.forEach(add);
+  PRELOADED_TEACHERS.forEach(add);
+  if (Array.isArray(profiles)) profiles.forEach((p) => add(p?.teacherName));
+  if (Array.isArray(courses)) courses.forEach((c) => add(c?.teacher));
+  return out;
+}
+
 async function loadSystemDataSnapshot(forceRefresh = false): Promise<SystemDataSnapshot> {
   const now = Date.now();
   if (!forceRefresh && cachedSnapshot && now - cachedSnapshot.loadedAtMs < SNAPSHOT_TTL_MS) {
@@ -353,13 +395,18 @@ async function loadSystemDataSnapshot(forceRefresh = false): Promise<SystemDataS
 
   const cfg = readFirebaseConfig();
   if (!cfg) {
+    const fallbackCourses = prev?.courses || mergeCoursesWithPreloaded();
+    const fallbackProfiles = prev?.teacherProfiles || [];
+    const fallbackTeachers = prev?.teachers || collectAllTeacherNames(defaultMeta.teachers, fallbackCourses, fallbackProfiles);
     cachedSnapshot = {
       meta: defaultMeta,
       students: prev?.students || mergeStudentsWithPreloaded(),
-      courses: prev?.courses || mergeCoursesWithPreloaded(),
+      courses: fallbackCourses,
       grades: prev?.grades || {},
       feePayments: prev?.feePayments || [],
       announcements: prev?.announcements || [],
+      teachers: fallbackTeachers,
+      teacherProfiles: fallbackProfiles,
       loadedAtMs: now
     };
     botRuntimeState.firestoreStats = {
@@ -368,26 +415,40 @@ async function loadSystemDataSnapshot(forceRefresh = false): Promise<SystemDataS
       gradesKeys: Object.keys(cachedSnapshot.grades).length,
       announcements: cachedSnapshot.announcements.length,
       feePayments: cachedSnapshot.feePayments.length,
+      teachers: cachedSnapshot.teachers.length,
       lastLoadedAt: new Date(now).toISOString(),
       lastFirestoreError: 'firebase-applet-config.json not found'
     };
     return cachedSnapshot;
   }
 
-  const [metaRes, studentsRes, coursesRes, gradesRes, feeRes, annRes] = await Promise.all([
+  const [metaRes, studentsRes, coursesRes, gradesRes, feeRes, annRes, teacherProfilesRes] = await Promise.all([
     fetchFirestoreDocument(cfg, 'system_state', 'meta'),
     fetchFirestoreDocument(cfg, 'system_state', 'students'),
     fetchFirestoreDocument(cfg, 'system_state', 'courses'),
     fetchFirestoreDocument(cfg, 'system_state', 'grades'),
     listFirestoreCollection(cfg, 'student_fee_payments', 300),
-    listFirestoreCollection(cfg, 'school_announcements', 100)
+    listFirestoreCollection(cfg, 'school_announcements', 100),
+    listFirestoreCollection(cfg, 'teacher_profiles', 200)
   ]);
 
-  const errors = [metaRes.error, studentsRes.error, coursesRes.error, gradesRes.error, feeRes.error, annRes.error].filter(Boolean);
+  const errors = [
+    metaRes.error,
+    studentsRes.error,
+    coursesRes.error,
+    gradesRes.error,
+    feeRes.error,
+    annRes.error,
+    teacherProfilesRes.error
+  ].filter(Boolean);
   const metaDoc = metaRes.data;
   const studentsDoc = studentsRes.data;
   const coursesDoc = coursesRes.data;
   const gradesDoc = gradesRes.data;
+
+  const metaTeachers = Array.isArray(metaDoc?.teachers)
+    ? (metaDoc.teachers as unknown[]).filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
+    : undefined;
 
   const meta: BotMetaState = metaDoc
     ? {
@@ -403,7 +464,8 @@ async function loadSystemDataSnapshot(forceRefresh = false): Promise<SystemDataS
             : undefined,
         currentYear: typeof metaDoc.currentYear === 'string' && metaDoc.currentYear ? metaDoc.currentYear : '2019',
         currentSemester:
-          typeof metaDoc.currentSemester === 'string' && metaDoc.currentSemester ? metaDoc.currentSemester : '1'
+          typeof metaDoc.currentSemester === 'string' && metaDoc.currentSemester ? metaDoc.currentSemester : '1',
+        teachers: metaTeachers
       }
     : defaultMeta;
 
@@ -416,13 +478,23 @@ async function loadSystemDataSnapshot(forceRefresh = false): Promise<SystemDataS
       ? (gradesDoc.data as Record<string, GradeBreakdown>)
       : prev?.grades || {};
 
+  const mergedCourses = remoteCourses
+    ? mergeCoursesWithPreloaded(remoteCourses)
+    : prev?.courses || mergeCoursesWithPreloaded();
+  const teacherProfiles = teacherProfilesRes.ok
+    ? (teacherProfilesRes.items as unknown as TeacherProfile[])
+    : prev?.teacherProfiles || [];
+  const mergedTeachers = collectAllTeacherNames(meta.teachers, mergedCourses, teacherProfiles);
+
   cachedSnapshot = {
     meta,
     students: remoteStudents ? mergeStudentsWithPreloaded(remoteStudents) : prev?.students || mergeStudentsWithPreloaded(),
-    courses: remoteCourses ? mergeCoursesWithPreloaded(remoteCourses) : prev?.courses || mergeCoursesWithPreloaded(),
+    courses: mergedCourses,
     grades: remoteGrades,
     feePayments: feeRes.ok ? (feeRes.items as unknown as StudentFeePayment[]) : prev?.feePayments || [],
     announcements: annRes.ok ? (annRes.items as unknown as SchoolAnnouncement[]) : prev?.announcements || [],
+    teachers: mergedTeachers,
+    teacherProfiles,
     loadedAtMs: now
   };
 
@@ -432,6 +504,7 @@ async function loadSystemDataSnapshot(forceRefresh = false): Promise<SystemDataS
     gradesKeys: Object.keys(cachedSnapshot.grades).length,
     announcements: cachedSnapshot.announcements.length,
     feePayments: cachedSnapshot.feePayments.length,
+    teachers: cachedSnapshot.teachers.length,
     lastLoadedAt: new Date(now).toISOString(),
     ...(errors.length > 0 ? { lastFirestoreError: errors.join('; ').slice(0, 200) } : {})
   };
@@ -892,7 +965,337 @@ function buildStudentGradeMessage(
   return { htmlText: fullText, keyboard };
 }
 
-function buildAnnouncementsMessage(
+export function getTeacherCallbackKey(teacherName: string): string {
+  return crypto.createHash('sha1').update(teacherName.trim()).digest('hex').slice(0, 12);
+}
+
+const TEACHER_TITLE_PREFIX_REGEX =
+  /^(?:መ\/ር|መምህር|ፓ\/ር|ፓስተር|ዶ\/ር|ዶክተር|ወ\/ሮ|ወ\/ሪት|አቶ|ቀሲስ|ዲያቆን|memhir|teacher|instructor|pastor|pr\.?|dr\.?|mr\.?|mrs\.?|ms\.?|prof\.?|rev\.?)\s+/i;
+
+function stripTeacherTitles(input: string): string {
+  let out = String(input || '')
+    .trim()
+    .replace(/^\/(teacher|instructor|staff|schedule)(?:@[a-z0-9_]+)?\b/i, '')
+    .trim();
+  for (let i = 0; i < 3; i++) {
+    const next = out.replace(TEACHER_TITLE_PREFIX_REGEX, '').trim();
+    if (next === out) break;
+    out = next;
+  }
+  return out;
+}
+
+export function transliterateAmharicToLatin(input: string): string {
+  return transliterateAmharicNameToEnglish(input);
+}
+
+const TEACHER_NAME_VARIATIONS: Record<string, string[]> = {
+  ሰሎሞን: ['solomon', 'selomon', 'salomon'],
+  መስፍን: ['mesfin', 'mesfen'],
+  ሕዝቅኤል: ['hizkiel', 'hizkel', 'hezekiel', 'ezekiel', 'izkiel'],
+  ህዝቅኤል: ['hizkiel', 'hizkel', 'hezekiel', 'ezekiel', 'izkiel'],
+  አሸናፊ: ['ashenafi', 'ashenafe'],
+  ታዴዎስ: ['tadewos', 'tadeos', 'tadios', 'thaddeus'],
+  አስራት: ['asrat', 'asirat', 'aserat'],
+  አየለ: ['ayele', 'ayale'],
+  ገላቲያ: ['gelatiya', 'galatiya', 'gelatia', 'galatia'],
+  ጉጃ: ['guja', 'gujja'],
+  ፋኖስ: ['fanos', 'phanos']
+};
+
+export function findMatchingTeachers(
+  teachers: string[],
+  courses: Course[],
+  teacherProfiles: TeacherProfile[],
+  rawQuery: string
+): string[] {
+  const allTeachers = collectAllTeacherNames(teachers, courses, teacherProfiles);
+  if (allTeachers.length === 0) return [];
+
+  const cleanedRaw = String(rawQuery || '')
+    .trim()
+    .replace(/^\/(teacher|instructor|staff|schedule)(?:@[a-z0-9_]+)?\b/i, '')
+    .trim();
+  if (!cleanedRaw || cleanedRaw.length < 2 || cleanedRaw.length > 80) return [];
+
+  const strippedQuery = stripTeacherTitles(cleanedRaw);
+  const queryNormAm = normalizeAmharicForComparison(strippedQuery);
+  const queryLower = strippedQuery.toLowerCase();
+  const isLatinQuery = /^[a-zA-Z\s.\-']+$/.test(strippedQuery);
+  const queryTokens = (isLatinQuery ? queryLower : queryNormAm)
+    .split(/\s+/)
+    .map((t) => t.replace(/[.,'"!?]+/g, '').trim())
+    .filter((t) => t.length >= 2);
+
+  if (queryTokens.length === 0) return [];
+
+  const exactMatches: string[] = [];
+  const partialMatches: string[] = [];
+
+  for (const tName of allTeachers) {
+    const strippedTeacher = stripTeacherTitles(tName);
+    const tNormAm = normalizeAmharicForComparison(strippedTeacher);
+    const tFullNormAm = normalizeAmharicForComparison(tName);
+    const tEn = transliterateAmharicNameToEnglish(strippedTeacher).toLowerCase();
+    const tEnTokens = tEn.split(/\s+/).filter(Boolean);
+    const tAmTokens = tNormAm.split(/\s+/).filter(Boolean);
+
+    // Collect known English aliases for Amharic words in this instructor's name
+    const aliasTokens: string[] = [];
+    tAmTokens.forEach((tok) => {
+      const variants = TEACHER_NAME_VARIATIONS[tok];
+      if (variants) aliasTokens.push(...variants);
+    });
+
+    if (!isLatinQuery) {
+      if (
+        tFullNormAm === normalizeAmharicForComparison(cleanedRaw) ||
+        tNormAm === queryNormAm
+      ) {
+        exactMatches.push(tName);
+        continue;
+      }
+      if (
+        tNormAm.includes(queryNormAm) ||
+        queryTokens.every((qt) =>
+          tAmTokens.some((tt) => tt === qt || (qt.length >= 3 && tt.startsWith(qt)))
+        )
+      ) {
+        partialMatches.push(tName);
+      }
+      continue;
+    }
+
+    // Latin / English matching
+    const allLatinForms = Array.from(new Set([...tEnTokens, ...aliasTokens]));
+    const fullPhoneticMatch =
+      queryTokens.length >= 2 &&
+      queryTokens.every((qt) => {
+        const qPhon = normalizeEnglishNamePhonetic(qt);
+        return allLatinForms.some(
+          (lt) => lt === qt || normalizeEnglishNamePhonetic(lt) === qPhon
+        );
+      });
+
+    if (fullPhoneticMatch || tEn === queryLower) {
+      exactMatches.push(tName);
+      continue;
+    }
+
+    const tokenMatched = queryTokens.every((qt) => {
+      const qPhon = normalizeEnglishNamePhonetic(qt);
+      return allLatinForms.some(
+        (lt) =>
+          lt === qt ||
+          normalizeEnglishNamePhonetic(lt) === qPhon ||
+          (qt.length >= 3 && (lt.startsWith(qt) || normalizeEnglishNamePhonetic(lt).startsWith(qPhon)))
+      );
+    });
+
+    if (tokenMatched) {
+      partialMatches.push(tName);
+    }
+  }
+
+  return exactMatches.length > 0 ? exactMatches : partialMatches;
+}
+
+export function buildTeacherScheduleMessage(
+  teacherName: string,
+  snapshot: SystemDataSnapshot,
+  now: Date = new Date()
+): { htmlText: string; keyboard: TelegramInlineButton[][] } {
+  const clock = buildDualCalendarSnapshot(now, 'Africa/Addis_Ababa');
+  const normTarget = normalizeAmharicForComparison(stripTeacherTitles(teacherName));
+
+  // Deduplicate courses by ID while matching teacher robustly
+  const assignedCourses = snapshot.courses
+    .filter((c) => {
+      if (!c.teacher) return false;
+      const tClean = c.teacher.trim();
+      return (
+        tClean === teacherName.trim() ||
+        normalizeAmharicForComparison(stripTeacherTitles(tClean)) === normTarget
+      );
+    })
+    .sort((a, b) => {
+      const sa = getCourseScheduleStatus(a, now);
+      const sb = getCourseScheduleStatus(b, now);
+      const phaseRank = (p: ReturnType<typeof getCourseScheduleStatus>['phase']) => {
+        if (p === 'TODAY' || p === 'ONE_WEEK_ALERT') return 0;
+        if (p === 'ONGOING') return 1;
+        if (p === 'UPCOMING') return 2;
+        if (p === 'UNSCHEDULED') return 3;
+        return 4;
+      };
+      const pr = phaseRank(sa.phase) - phaseRank(sb.phase);
+      if (pr !== 0) return pr;
+      return `${b.academicYear || '2019'}_${b.semester || '1'}`.localeCompare(
+        `${a.academicYear || '2019'}_${a.semester || '1'}`
+      );
+    });
+
+  const teacherEn = transliterateAmharicNameToEnglish(stripTeacherTitles(teacherName));
+  const teacherNoticeCount = snapshot.announcements.filter(
+    (a) => a.active && (a.targetAudience === 'TEACHERS' || a.targetAudience === 'BOTH')
+  ).length;
+
+  const profile = snapshot.teacherProfiles.find(
+    (p) =>
+      p.teacherName?.trim() === teacherName.trim() ||
+      normalizeAmharicForComparison(stripTeacherTitles(p.teacherName || '')) === normTarget
+  );
+
+  const headerLines = [
+    `🏫 <b>የብርብር ከተማ ቃለ ሕይወት መጽሐፍ ቅዱስ ትምህርት ቤት</b>`,
+    `━━━━━━━━━━━━━━━━━━━━`,
+    `👨‍🏫 <b>መምህር:</b> ${escapeHtml(teacherName)}${teacherEn ? ` (${escapeHtml(teacherEn)})` : ''}`,
+    ...(profile?.qualification || profile?.fieldOfStudy
+      ? [`🎓 <b>መረጃ:</b> ${escapeHtml([profile.qualification, profile.fieldOfStudy].filter(Boolean).join(' · '))}`]
+      : []),
+    `🗓 <b>የዛሬ ቀን (ኢትዮጵያ):</b> ${escapeHtml(clock.ethiopian.dateFormattedAm)}`,
+    `🌍 <b>Gregorian:</b> ${escapeHtml(clock.gregorian.dateFormattedEn)}`,
+    `⏰ <b>ሰዓት:</b> ${escapeHtml(clock.ethiopian.timeFormattedAm)} (${escapeHtml(clock.gregorian.timeFormatted)})`,
+    `━━━━━━━━━━━━━━━━━━━━`
+  ];
+
+  const courseLines: string[] = [];
+  if (assignedCourses.length === 0) {
+    courseLines.push(
+      `📚 <i>በአሁኑ ወቅት ለዚህ መምህር የተመደበ ኮርስ አልተገኘም።</i>`
+    );
+  } else {
+    assignedCourses.forEach((c, idx) => {
+      const sched = getCourseScheduleStatus(c, now);
+      const yr = c.academicYear || (c.schedule && c.schedule.includes('2018') ? '2018' : '2019');
+      const sem = c.semester || (c.schedule && c.schedule.includes('2ኛ') ? '2' : '1');
+      const progAm = c.program === 'Degree' ? 'ዲግሪ (Degree)' : 'ዲፕሎማ (Diploma)';
+
+      const lines = [
+        `${idx + 1}. <b>${escapeHtml(c.name)}</b> — <i>${escapeHtml(progAm)}</i>`,
+        `   🔖 <code>${escapeHtml(c.id)}</code> · ${escapeHtml(yr)} ዓ/ም (${escapeHtml(sem)}ኛ ሴሚስተር) · ${c.credits || 3} Cr`
+      ];
+
+      if (sched.hasStructuredSchedule) {
+        if (sched.startDualAm) {
+          lines.push(`   📅 <b>መጀመሪያ:</b> ${escapeHtml(sched.startDualAm)}`);
+        }
+        if (sched.endDualAm) {
+          lines.push(`   🏁 <b>መጨረሻ:</b> ${escapeHtml(sched.endDualAm)}`);
+        }
+        if (sched.daysLabelAm || sched.timeDualAm) {
+          lines.push(
+            `   🕒 <b>ቀንና ሰዓት:</b> ${escapeHtml([sched.daysLabelAm, sched.timeDualAm].filter(Boolean).join(' | '))}`
+          );
+        }
+        if (sched.countdownAm) {
+          lines.push(`   ${escapeHtml(sched.countdownAm)}`);
+        }
+      } else if (c.schedule) {
+        lines.push(`   🗓 <b>ክፍለ ጊዜ:</b> ${escapeHtml(c.schedule)}`);
+      } else {
+        lines.push(`   🗓 <b>ክፍለ ጊዜ:</b> <i>ቀንና ሰዓት ገና አልተወሰነም</i>`);
+      }
+
+      courseLines.push(lines.join('\n'));
+    });
+  }
+
+  const footerLines = [
+    ``,
+    `━━━━━━━━━━━━━━━━━━━━`,
+    `📚 <b>ጠቅላላ የተመደቡ ኮርሶች:</b> ${assignedCourses.length}`,
+    teacherNoticeCount > 0
+      ? `📢 <b>ለመምህራን የተለጠፉ ማስታወቂያዎች:</b> ${teacherNoticeCount} ንቁ ማስታወቂያ (ከታች ያለውን ቁልፍ ይጫኑ)`
+      : `📢 ለመምህራን የተለጠፈ ማስታወቂያ የለም።`
+  ];
+
+  let fullText = [...headerLines, ...courseLines, ...footerLines].join('\n');
+  if (fullText.length > 3850 && courseLines.length > 1) {
+    while (courseLines.length > 1) {
+      courseLines.pop();
+      const candidate = [...headerLines, ...courseLines, '<i>...ሌሎች ኮርሶች ተጠቃለዋል</i>', ...footerLines].join('\n');
+      if (candidate.length <= 3850) {
+        fullText = candidate;
+        break;
+      }
+    }
+  }
+
+  const cbKey = getTeacherCallbackKey(teacherName);
+  return {
+    htmlText: fullText,
+    keyboard: [
+      [{ text: `📢 የመምህራን ማስታወቂያዎች${teacherNoticeCount > 0 ? ` (${teacherNoticeCount})` : ''}`, callback_data: 'tn:TEACHERS' }],
+      [
+        { text: '🔄 አድስ (Refresh)', callback_data: `tc:${cbKey}` },
+        { text: '🏠 ዋና መግቢያ', callback_data: 'sh:help' }
+      ]
+    ]
+  };
+}
+
+export function buildTeacherAnnouncementsMessage(
+  snapshot: SystemDataSnapshot,
+  now: Date = new Date()
+): { htmlText: string; keyboard: TelegramInlineButton[][] } {
+  const clock = buildDualCalendarSnapshot(now, 'Africa/Addis_Ababa');
+  const categoryLabels: Record<AnnouncementCategory, string> = {
+    REGISTRATION: '📝 የምዝገባ መመሪያ',
+    TUITION_PAYMENT: '💰 የክፍያ / በጀት መረጃ',
+    CLASS_START: '📅 የክፍለ ጊዜ እና ትምህርት ሰሌዳ',
+    GENERAL: '📢 የመምህራን ልዩ ማሳወቂያ'
+  };
+
+  const active = snapshot.announcements
+    .filter((a) => a.active && (a.targetAudience === 'TEACHERS' || a.targetAudience === 'BOTH'))
+    .sort((a, b) => {
+      if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
+      return (b.updatedAtMs || b.createdAtMs || 0) - (a.updatedAtMs || a.createdAtMs || 0);
+    })
+    .slice(0, 10);
+
+  const lines: string[] = [
+    `👨‍🏫 <b>ለመምህራን የተቀመጡ ይፋዊ ማስታወቂያዎች</b>`,
+    `<i>Instructor Notices — Birbir City Bible Training School</i>`,
+    `🗓 ${escapeHtml(clock.ethiopian.dateFormattedAm)} (${escapeHtml(clock.gregorian.dateFormattedEn)})`,
+    ``
+  ];
+
+  if (active.length === 0) {
+    lines.push(`በአሁኑ ጊዜ ለመምህራን የተለጠፈ አዲስ ማስታወቂያ የለም።`);
+    lines.push(`የተመደቡልዎትን ኮርሶችና የትምህርት ሰዓት ለማየት ስምዎን (ለምሳሌ <code>ሰሎሞን</code> ወይም <code>Solomon</code>) ይጻፉ።`);
+  } else {
+    active.forEach((ann, idx) => {
+      const catLabel = categoryLabels[ann.category] || '📢 ማሳወቂያ';
+      const audLabel =
+        ann.targetAudience === 'BOTH' ? 'ለመምህራን እና ተማሪዎች' : 'ለመምህራን ብቻ';
+      lines.push(
+        `${idx + 1}. <b>${escapeHtml(catLabel)}</b> — <i>${escapeHtml(audLabel)}</i>`,
+        `   📌 <b>${escapeHtml(ann.title)}</b>`,
+        ann.dateRangeLabel ? `   🗓 ${escapeHtml(ann.dateRangeLabel)}` : '',
+        `   ${escapeHtml(ann.message.slice(0, 320))}${ann.message.length > 320 ? '...' : ''}`,
+        ann.publishedBy ? `   ✍️ <i>— ${escapeHtml(ann.publishedBy)}</i>` : '',
+        ``
+      );
+    });
+  }
+
+  let text = lines.filter((l) => l !== '').join('\n');
+  if (text.length > 3800) text = `${text.slice(0, 3760)}\n...`;
+
+  return {
+    htmlText: text,
+    keyboard: [
+      [
+        { text: '📢 የተማሪ ማሳወቂያዎች', callback_data: 'sn:ALL' },
+        { text: '🏠 ዋና መግቢያ (Help)', callback_data: 'sh:help' }
+      ]
+    ]
+  };
+}
+
+export function buildAnnouncementsMessage(
   snapshot: SystemDataSnapshot,
   programFilter: 'ALL' | 'Degree' | 'Diploma' = 'ALL'
 ): { htmlText: string; keyboard: TelegramInlineButton[][] } {
@@ -904,7 +1307,12 @@ function buildAnnouncementsMessage(
   };
 
   const active = snapshot.announcements
-    .filter((a) => a.active && (programFilter === 'ALL' || a.targetProgram === 'ALL' || a.targetProgram === programFilter))
+    .filter(
+      (a) =>
+        a.active &&
+        (!a.targetAudience || a.targetAudience === 'STUDENTS' || a.targetAudience === 'BOTH') &&
+        (programFilter === 'ALL' || a.targetProgram === 'ALL' || a.targetProgram === programFilter)
+    )
     .sort((a, b) => {
       if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
       return (b.updatedAtMs || b.createdAtMs || 0) - (a.updatedAtMs || a.createdAtMs || 0);
@@ -940,26 +1348,36 @@ function buildAnnouncementsMessage(
 
   return {
     htmlText: text,
-    keyboard: [[{ text: '❓ ውጤት ለማየት (Help)', callback_data: 'sh:help' }]]
+    keyboard: [
+      [
+        { text: '👨‍🏫 የመምህራን ማስታወቂያዎች', callback_data: 'tn:TEACHERS' },
+        { text: '❓ ውጤት ለማየት (Help)', callback_data: 'sh:help' }
+      ]
+    ]
   };
 }
 
 function buildWelcomeMessage(): { htmlText: string; keyboard: TelegramInlineButton[][] } {
+  const clock = buildDualCalendarSnapshot(new Date(), 'Africa/Addis_Ababa');
   return {
     htmlText: [
       `🏫 <b>እንኳን ወደ ብርብር ከተማ ቃለ ሕይወት መጽሐፍ ቅዱስ ትምህርት ቤት የቴሌግራም ቦት በደህና መጡ!</b>`,
+      `🗓 <i>${escapeHtml(clock.ethiopian.dateFormattedAm)} | ${escapeHtml(clock.gregorian.dateFormattedEn)}</i>`,
       ``,
-      `📊 <b>ውጤትዎን በቀጥታ ለማየት፦</b>`,
-      `1️⃣ መጀመሪያ የተማሪ መለያ ቁጥርዎን (<b>Student ID</b>) ይጻፉና ይላኩ።`,
+      `📊 <b>ተማሪዎች ውጤትዎን ለማየት፦</b>`,
+      `1️⃣ መጀመሪያ የተማሪ መለያ ቁጥርዎን (<b>Student ID</b>) ይጻፉ (ምሳሌ፦ <code>dep201801</code>፣ <code>dep201901</code> ወይም <code>deg201901</code>)።`,
       `2️⃣ ቦቱ የመጀመሪያ ስምዎን ሲጠይቅዎት በ<b>አማርኛ</b> ወይም በ<b>እንግሊዝኛ</b> ይጻፉ።`,
       ``,
-      `📌 <b>የመለያ ቁጥር ምሳሌዎች (Examples):</b>`,
-      `• <b>ዲፕሎማ (Diploma):</b> <code>dep201801</code> ወይም <code>dep201901</code>`,
-      `• <b>ዲግሪ (Degree):</b> <code>deg201901</code>`,
+      `👨‍🏫 <b>መምህራን የትምህርት ምደባ፣ ቀንና ሰዓት ለማየት፦</b>`,
+      `• ስምዎን በአማርኛ ወይም በእንግሊዝኛ ይጻፉ (ምሳሌ፦ <code>ሰሎሞን</code>፣ <code>Solomon Sorsa</code> ወይም <code>/teacher መስፍን</code>)።`,
+      `• የመምህራንን ማስታወቂያ ለማየት /teacher_notices ይጻፉ ወይም ከታች ያለውን ቁልፍ ይጫኑ።`,
       ``,
-      `📢 የምዝገባ፣ የክፍያ እና ትምህርት የሚጀመርበትን ቀን ለማየት /notices ይጻፉ ወይም ከታች ያለውን ቁልፍ ይጫኑ።`
+      `📢 የተማሪዎች የምዝገባ፣ የክፍያ እና ትምህርት የሚጀመርበትን ቀን ለማየት /notices ይጻፉ።`
     ].join('\n'),
-    keyboard: [[{ text: '📢 የትምህርት ቤቱ ማሳወቂያዎች (Notices)', callback_data: 'sn:ALL' }]]
+    keyboard: [
+      [{ text: '📢 የተማሪ ማሳወቂያዎች (Notices)', callback_data: 'sn:ALL' }],
+      [{ text: '👨‍🏫 የመምህራን ማስታወቂያዎች (Teacher Notices)', callback_data: 'tn:TEACHERS' }]
+    ]
   };
 }
 
@@ -1163,6 +1581,37 @@ export async function handleTelegramUpdate(botToken: string, update: TelegramUpd
       return;
     }
 
+    if (data === 'tn:TEACHERS') {
+      pendingIdVerifications.delete(chatId);
+      const snapshot = await loadSystemDataSnapshot(true);
+      const teacherNoticeReply = buildTeacherAnnouncementsMessage(snapshot);
+      await sendTelegramReply(botToken, chatId, teacherNoticeReply.htmlText, teacherNoticeReply.keyboard);
+      return;
+    }
+
+    if (data.startsWith('tc:')) {
+      pendingIdVerifications.delete(chatId);
+      const keyHash = data.slice(3);
+      const snapshot = await loadSystemDataSnapshot(true);
+      const allTeachers = collectAllTeacherNames(snapshot.teachers, snapshot.courses, snapshot.teacherProfiles);
+      const matchedTeacher = allTeachers.find((name) => getTeacherCallbackKey(name) === keyHash);
+      if (!matchedTeacher) {
+        await sendTelegramReply(
+          botToken,
+          chatId,
+          '⚠️ የመምህሩ ስም አልተገኘም። እባክዎ የመምህሩን ስም በአማርኛ ወይም በእንግሊዝኛ እንደገና ይጻፉ።'
+        );
+        return;
+      }
+      const reply = buildTeacherScheduleMessage(matchedTeacher, snapshot);
+      if (msgId) {
+        const edited = await editTelegramReply(botToken, chatId, msgId, reply.htmlText, reply.keyboard);
+        if (edited) return;
+      }
+      await sendTelegramReply(botToken, chatId, reply.htmlText, reply.keyboard);
+      return;
+    }
+
     if (data.startsWith('sg:')) {
       const rest = data.slice(3);
       const lastColon = rest.lastIndexOf(':');
@@ -1231,10 +1680,30 @@ export async function handleTelegramUpdate(botToken: string, update: TelegramUpd
       chatId,
       [
         `✅ ሂደቱ ተሰርዟል።`,
-        `ውጤትዎን ለማየት አዲስ የተማሪ መለያ ቁጥርዎን ይጻፉ (ምሳሌ፦ <code>dep201801</code>፣ <code>dep201901</code> ወይም <code>deg201901</code>)።`
+        `ተማሪ ከሆኑ መለያ ቁጥርዎን (ምሳሌ፦ <code>dep201801</code> ወይም <code>deg201901</code>)፣ መምህር ከሆኑ ስምዎን (ምሳሌ፦ <code>ሰሎሞን</code> ወይም <code>Solomon</code>) ይጻፉ።`
       ].join('\n'),
-      [[{ text: '📢 ማሳወቂያዎች (Notices)', callback_data: 'sn:ALL' }]]
+      [
+        [{ text: '📢 የተማሪ ማሳወቂያዎች', callback_data: 'sn:ALL' }],
+        [{ text: '👨‍🏫 የመምህራን ማስታወቂያዎች', callback_data: 'tn:TEACHERS' }]
+      ]
     );
+    return;
+  }
+
+  if (
+    commandToken === '/teacher_notices' ||
+    commandToken === '/teachernotices' ||
+    commandToken === '/staff_notices' ||
+    lower === 'የመምህራን ማስታወቂያ' ||
+    lower === 'የመምህር ማስታወቂያ' ||
+    lower === 'ለመምህራን ማስታወቂያ' ||
+    lower === 'teacher notices' ||
+    lower === 'teacher notice'
+  ) {
+    pendingIdVerifications.delete(chatId);
+    const snapshot = await loadSystemDataSnapshot(true);
+    const teacherNotices = buildTeacherAnnouncementsMessage(snapshot);
+    await sendTelegramReply(botToken, chatId, teacherNotices.htmlText, teacherNotices.keyboard);
     return;
   }
 
@@ -1249,22 +1718,95 @@ export async function handleTelegramUpdate(botToken: string, update: TelegramUpd
   const snapshot = await loadSystemDataSnapshot();
   const activePending = getActivePendingVerification(chatId);
   const isIdInput = looksLikeStudentIdQuery(rawText);
+  const isExplicitTeacherCommand =
+    commandToken === '/teacher' || commandToken === '/instructor' || commandToken === '/schedule';
+
+  if (isExplicitTeacherCommand) {
+    pendingIdVerifications.delete(chatId);
+    const matchedTeachers = findMatchingTeachers(
+      snapshot.teachers,
+      snapshot.courses,
+      snapshot.teacherProfiles,
+      rawText
+    );
+    if (matchedTeachers.length === 1) {
+      const reply = buildTeacherScheduleMessage(matchedTeachers[0], snapshot);
+      await sendTelegramReply(botToken, chatId, reply.htmlText, reply.keyboard);
+      return;
+    }
+    if (matchedTeachers.length > 1) {
+      const buttons = matchedTeachers.slice(0, 8).map((name) => [
+        { text: `👨‍🏫 ${name}`, callback_data: `tc:${getTeacherCallbackKey(name)}` }
+      ]);
+      buttons.push([{ text: '📢 የመምህራን ማስታወቂያዎች', callback_data: 'tn:TEACHERS' }]);
+      await sendTelegramReply(
+        botToken,
+        chatId,
+        `👨‍🏫 ከስምዎ ጋር የሚመሳሰሉ <b>${matchedTeachers.length}</b> መምህራን ተገኝተዋል። እባክዎ ትክክለኛውን ስም ይምረጡ፦`,
+        buttons
+      );
+      return;
+    }
+    await sendTelegramReply(
+      botToken,
+      chatId,
+      [
+        `❌ በዚህ ስም (<code>${escapeHtml(rawText.slice(0, 40))}</code>) የተመዘገበ መምህር አልተገኘም።`,
+        `እባክዎ የመምህሩን ስም በአማርኛ ወይም በእንግሊዝኛ ይጻፉ (ለምሳሌ፦ <code>ሰሎሞን</code> ወይም <code>Solomon</code>)።`
+      ].join('\n'),
+      [[{ text: '👨‍🏫 የመምህራን ማስታወቂያዎች', callback_data: 'tn:TEACHERS' }]]
+    );
+    return;
+  }
 
   if (!activePending || isIdInput) {
     const matches = findMatchingStudents(snapshot.students, rawText);
     if (matches.length === 0) {
+      // Check if the sender is an instructor typing their name in Amharic or English
+      const matchedTeachers = findMatchingTeachers(
+        snapshot.teachers,
+        snapshot.courses,
+        snapshot.teacherProfiles,
+        rawText
+      );
+      if (matchedTeachers.length === 1) {
+        pendingIdVerifications.delete(chatId);
+        const reply = buildTeacherScheduleMessage(matchedTeachers[0], snapshot);
+        await sendTelegramReply(botToken, chatId, reply.htmlText, reply.keyboard);
+        return;
+      }
+      if (matchedTeachers.length > 1) {
+        pendingIdVerifications.delete(chatId);
+        const buttons = matchedTeachers.slice(0, 8).map((name) => [
+          { text: `👨‍🏫 ${name}`, callback_data: `tc:${getTeacherCallbackKey(name)}` }
+        ]);
+        buttons.push([{ text: '📢 የመምህራን ማስታወቂያዎች', callback_data: 'tn:TEACHERS' }]);
+        await sendTelegramReply(
+          botToken,
+          chatId,
+          `👨‍🏫 ከዚህ ስም ጋር የሚዛመዱ <b>${matchedTeachers.length}</b> መምህራን ተገኝተዋል። እባክዎ ትክክለኛውን ስም ይምረጡ፦`,
+          buttons
+        );
+        return;
+      }
+
       pendingIdVerifications.delete(chatId);
       await sendTelegramReply(
         botToken,
         chatId,
         [
-          `❌ በዚህ መለያ ቁጥር (<code>${escapeHtml(rawText.slice(0, 40))}</code>) የተመዘገበ ተማሪ አልተገኘም።`,
+          `❌ በዚህ መለያ ቁጥር ወይም ስም (<code>${escapeHtml(rawText.slice(0, 40))}</code>) የተመዘገበ ተማሪ ወይም መምህር አልተገኘም።`,
           ``,
-          `እባክዎ ትክክለኛውን የተማሪ መለያ ቁጥርዎን (Student ID) ያስገቡ፦`,
+          `🎓 <b>ተማሪ ከሆኑ</b> ትክክለኛውን መለያ ቁጥር ያስገቡ፦`,
           `• ዲፕሎማ (Diploma): <code>dep201801</code> ወይም <code>dep201901</code>`,
-          `• ዲግሪ (Degree): <code>deg201901</code>`
+          `• ዲግሪ (Degree): <code>deg201901</code>`,
+          ``,
+          `👨‍🏫 <b>መምህር ከሆኑ</b> ስምዎን በአማርኛ ወይም በእንግሊዝኛ ይጻፉ (ምሳሌ፦ <code>ሰሎሞን</code> ወይም <code>Solomon</code>)።`
         ].join('\n'),
-        [[{ text: '📢 ማሳወቂያዎች (Notices)', callback_data: 'sn:ALL' }]]
+        [
+          [{ text: '📢 የተማሪ ማሳወቂያዎች', callback_data: 'sn:ALL' }],
+          [{ text: '👨‍🏫 የመምህራን ማስታወቂያዎች', callback_data: 'tn:TEACHERS' }]
+        ]
       );
       return;
     }
@@ -1362,16 +1904,34 @@ let botRuntimeState: TelegramStudentBotStatus = {
   running: false,
   mode: 'NONE',
   pollCount: 0,
-  totalUpdatesProcessed: 0
+  totalUpdatesProcessed: 0,
+  autoRestartCount: 0,
+  watchdogActive: false
 };
 
 let pollingAbortController: AbortController | null = null;
 let pollingTimer: ReturnType<typeof setTimeout> | null = null;
+let watchdogTimer: ReturnType<typeof setInterval> | null = null;
 let activeBotTokenGetter: (() => string) | null = null;
+let startInFlightPromise: Promise<void> | null = null;
+let activeLoopId = 0;
+let currentOffset = 0;
+let isShuttingDown = false;
+let shutdownHookRegistered = false;
+let botStartedAtMs = 0;
+let lastPollAttemptAtMs = 0;
+let lastWebhookHealthCheckAtMs = 0;
+let consecutivePollFailures = 0;
 
 export function getTelegramStudentBotStatus(): TelegramStudentBotStatus {
+  const liveUptime =
+    botRuntimeState.running && botStartedAtMs > 0
+      ? Math.max(0, Math.floor((Date.now() - botStartedAtMs) / 1000))
+      : 0;
   return {
     ...botRuntimeState,
+    uptimeSeconds: liveUptime,
+    watchdogActive: Boolean(watchdogTimer),
     ...(botRuntimeState.firestoreStats ? { firestoreStats: { ...botRuntimeState.firestoreStats } } : {})
   };
 }
@@ -1398,6 +1958,9 @@ export async function diagnoseAndTestTelegramStudentBot(
       error: 'STUDENT_TELEGRAM_BOT_TOKEN / TELEGRAM_BOT_TOKEN is not configured'
     };
   }
+
+  // Ensure the 24/7 loop is running if it was somehow stopped
+  await ensureTelegramStudentBotRunning(getBotToken);
 
   const me = await callTelegramApi(botToken, 'getMe');
   if (me.ok && me.result && typeof me.result === 'object') {
@@ -1441,14 +2004,15 @@ export async function diagnoseAndTestTelegramStudentBot(
   let adminTestNote: string | undefined;
   if (adminChatId && /^-?\d+$/.test(adminChatId.trim())) {
     const stats = botRuntimeState.firestoreStats;
+    const statusNow = getTelegramStudentBotStatus();
     const msg = [
-      `✅ <b>የተማሪዎች ውጤት መመልከቻ ቦት ምርመራ (Bot Diagnostic)</b>`,
-      `🤖 <b>Bot:</b> @${escapeHtml(botRuntimeState.botUsername || 'bot')} (${escapeHtml(botRuntimeState.mode)})`,
-      `📚 <b>Firestore Data:</b> ${stats?.students ?? snapshot.students.length} ተማሪዎች · ${stats?.courses ?? snapshot.courses.length} ኮርሶች · ${stats?.gradesKeys ?? Object.keys(snapshot.grades).length} ውጤቶች`,
+      `✅ <b>የ24/7 ቴሌግራም ቦት ምርመራ (Bot Diagnostic)</b>`,
+      `🤖 <b>Bot:</b> @${escapeHtml(statusNow.botUsername || 'bot')} (${escapeHtml(statusNow.mode)} · 24/7 Watchdog Active)`,
+      `📚 <b>Firestore Data:</b> ${stats?.students ?? snapshot.students.length} ተማሪዎች · ${stats?.courses ?? snapshot.courses.length} ኮርሶች · ${stats?.teachers ?? snapshot.teachers.length} መምህራን · ${stats?.gradesKeys ?? Object.keys(snapshot.grades).length} ውጤቶች`,
       `📢 <b>Notices &amp; Fees:</b> ${stats?.announcements ?? snapshot.announcements.length} ማሳወቂያዎች · ${stats?.feePayments ?? snapshot.feePayments.length} ክፍያዎች`,
       `📬 <b>Pending Telegram Updates:</b> ${pendingUpdateCount}`,
       ``,
-      `ተማሪዎች አሁን መለያ ቁጥራቸውን (ለምሳሌ <code>dep201801</code>፣ <code>dep201901</code> ወይም <code>deg201901</code>) በመጻፍና የመጀመሪያ ስማቸውን በአማርኛ ወይም በእንግሊዝኛ በማረጋገጥ ቀጥታ ውጤታቸውን ማየት ይችላሉ።`
+      `ተማሪዎች መለያ ቁጥራቸውን (<code>dep201801</code> / <code>deg201901</code>)፣ መምህራን ደግሞ ስማቸውን በአማርኛ ወይም በእንግሊዝኛ በመጻፍ ቀጥታ አገልግሎት ማግኘት ይችላሉ።`
     ].join('\n');
     const sendRes = await callTelegramApi(botToken, 'sendMessage', {
       chat_id: Number(adminChatId.trim()),
@@ -1474,153 +2038,330 @@ export async function diagnoseAndTestTelegramStudentBot(
   };
 }
 
-export async function startTelegramStudentBot(getBotToken: () => string): Promise<void> {
-  activeBotTokenGetter = getBotToken;
-  const botToken = getBotToken();
-  if (!botToken) {
-    botRuntimeState = { configured: false, running: false, mode: 'NONE', pollCount: 0, totalUpdatesProcessed: 0 };
-    return;
+function clearPendingPollHandles(): void {
+  if (pollingTimer) {
+    clearTimeout(pollingTimer);
+    pollingTimer = null;
   }
-
-  botRuntimeState = {
-    configured: true,
-    running: false,
-    mode: 'NONE',
-    pollCount: 0,
-    totalUpdatesProcessed: 0
-  };
-
-  // Query bot profile (getMe) & warm Firestore snapshot immediately
-  const [me] = await Promise.all([
-    callTelegramApi(botToken, 'getMe'),
-    loadSystemDataSnapshot(true).catch(() => null)
-  ]);
-
-  if (me.ok && me.result && typeof me.result === 'object') {
-    const info = me.result as { username?: string; first_name?: string };
-    botRuntimeState.botUsername = info.username;
-    botRuntimeState.botFirstName = info.first_name;
-    botRuntimeState.botLink = info.username ? `https://t.me/${info.username}` : undefined;
-  } else {
-    botRuntimeState.lastError = me.description || 'Could not reach Telegram getMe';
-  }
-
-  // Only register a webhook when an explicitly verified public webhook URL is opted in;
-  // AI Studio *.run.app preview/shared URLs may sit behind an auth redirect (HTTP 302),
-  // which blocks Telegram webhook POSTs, so long-polling is the reliable default.
-  const explicitWebhookBase = String(process.env.TELEGRAM_WEBHOOK_BASE_URL || '').trim();
-  const webhookOptIn = String(process.env.TELEGRAM_ENABLE_WEBHOOK || '').trim().toLowerCase() === 'true';
-  const hasExplicitWebhookUrl =
-    process.env.NODE_ENV === 'production' &&
-    webhookOptIn &&
-    /^https:\/\/[a-z0-9.-]+/i.test(explicitWebhookBase) &&
-    !explicitWebhookBase.includes('MY_APP_URL');
-
-  if (hasExplicitWebhookUrl) {
-    const webhookUrl = `${explicitWebhookBase.replace(/\/+$/, '')}/api/telegram/webhook`;
-    const secretToken = getTelegramWebhookSecretToken(botToken);
-    const setRes = await callTelegramApi(botToken, 'setWebhook', {
-      url: webhookUrl,
-      secret_token: secretToken,
-      allowed_updates: ['message', 'callback_query'],
-      drop_pending_updates: false
-    });
-    if (setRes.ok) {
-      botRuntimeState.mode = 'WEBHOOK';
-      botRuntimeState.running = true;
-      botRuntimeState.lastError = undefined;
-      console.log(`[Telegram Student Bot] Webhook active for @${botRuntimeState.botUsername || 'bot'}`);
-      return;
-    }
-    botRuntimeState.lastError = setRes.description || 'Webhook registration failed; falling back to polling';
-  }
-
-  // Clear any stale webhook so getUpdates long-polling receives all student messages
-  await callTelegramApi(botToken, 'deleteWebhook', { drop_pending_updates: false });
-
-  botRuntimeState.mode = 'POLLING';
-  botRuntimeState.running = true;
-  console.log(`[Telegram Student Bot] Long-polling active for @${botRuntimeState.botUsername || 'bot'}`);
-
-  let offset = 0;
-  let stopped = false;
-
-  const pollOnce = async () => {
-    if (stopped) return;
-    const currentToken = (activeBotTokenGetter ? activeBotTokenGetter() : botToken) || botToken;
-    pollingAbortController = new AbortController();
+  if (pollingAbortController) {
     try {
-      const url = `https://api.telegram.org/bot${encodeURIComponent(currentToken)}/getUpdates`;
-      const resp = await fetch(url, {
-        method: 'POST',
-        signal: AbortSignal.any([pollingAbortController.signal, AbortSignal.timeout(28_000)]),
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          offset,
-          timeout: 20,
-          limit: 25,
-          allowed_updates: ['message', 'callback_query']
-        })
-      });
-      const json = (await resp.json().catch(() => null)) as {
-        ok?: boolean;
-        result?: TelegramUpdate[];
-        description?: string;
-      } | null;
-
-      botRuntimeState.pollCount = (botRuntimeState.pollCount || 0) + 1;
-      botRuntimeState.lastPollAt = new Date().toISOString();
-
-      if (resp.ok && json?.ok && Array.isArray(json.result)) {
-        botRuntimeState.lastError = undefined;
-        for (const upd of json.result) {
-          if (typeof upd.update_id === 'number' && upd.update_id >= offset) {
-            offset = upd.update_id + 1;
-          }
-          botRuntimeState.totalUpdatesProcessed = (botRuntimeState.totalUpdatesProcessed || 0) + 1;
-          botRuntimeState.lastUpdateAt = new Date().toISOString();
-          try {
-            await handleTelegramUpdate(currentToken, upd);
-          } catch (err) {
-            const msg = err instanceof Error ? err.message : 'Update handling error';
-            botRuntimeState.lastError = msg;
-            console.warn('[Telegram Student Bot] Update handling note:', err);
-          }
-        }
-        pollingTimer = setTimeout(() => void pollOnce(), 150);
-        return;
-      }
-
-      const desc = json?.description || `HTTP ${resp.status}`;
-      botRuntimeState.lastError = desc;
-      if (resp.status === 409 && /webhook/i.test(desc)) {
-        await callTelegramApi(currentToken, 'deleteWebhook', { drop_pending_updates: false });
-      }
-      const delayMs = resp.status === 409 ? 8_000 : 3_500;
-      pollingTimer = setTimeout(() => void pollOnce(), delayMs);
-    } catch (err: unknown) {
-      if (stopped) return;
-      const msg = err instanceof Error ? err.message : 'Polling error';
-      if (!msg.includes('AbortError')) {
-        botRuntimeState.lastError = msg;
-      }
-      pollingTimer = setTimeout(() => void pollOnce(), 3_500);
-    }
-  };
-
-  void pollOnce();
-
-  const stopBot = () => {
-    stopped = true;
-    botRuntimeState.running = false;
-    if (pollingTimer) clearTimeout(pollingTimer);
-    try {
-      pollingAbortController?.abort();
+      pollingAbortController.abort();
     } catch {
       // ignore
     }
-  };
+    pollingAbortController = null;
+  }
+}
 
-  process.once('SIGINT', stopBot);
-  process.once('SIGTERM', stopBot);
+async function processUpdateWithTimeout(botToken: string, upd: TelegramUpdate): Promise<void> {
+  let timeoutHandle: ReturnType<typeof setTimeout> | null = null;
+  try {
+    await Promise.race([
+      handleTelegramUpdate(botToken, upd),
+      new Promise<void>((_, reject) => {
+        timeoutHandle = setTimeout(() => reject(new Error('Update processing timed out (25s)')), 25_000);
+      })
+    ]);
+  } finally {
+    if (timeoutHandle) clearTimeout(timeoutHandle);
+  }
+}
+
+async function runPollIteration(loopId: number, fallbackToken: string): Promise<void> {
+  if (isShuttingDown || loopId !== activeLoopId) return;
+
+  lastPollAttemptAtMs = Date.now();
+  const currentToken = (activeBotTokenGetter ? activeBotTokenGetter() : fallbackToken) || fallbackToken;
+  if (!currentToken) {
+    botRuntimeState.running = false;
+    botRuntimeState.mode = 'NONE';
+    return;
+  }
+
+  const controller = new AbortController();
+  pollingAbortController = controller;
+  let nextDelayMs = 150;
+
+  try {
+    const url = `https://api.telegram.org/bot${encodeURIComponent(currentToken)}/getUpdates`;
+    const resp = await fetch(url, {
+      method: 'POST',
+      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(26_000)]),
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        offset: currentOffset,
+        timeout: 20,
+        limit: 25,
+        allowed_updates: ['message', 'callback_query']
+      })
+    });
+
+    const json = (await resp.json().catch(() => null)) as {
+      ok?: boolean;
+      result?: TelegramUpdate[];
+      description?: string;
+      parameters?: { retry_after?: number };
+    } | null;
+
+    if (isShuttingDown || loopId !== activeLoopId) return;
+
+    botRuntimeState.pollCount = (botRuntimeState.pollCount || 0) + 1;
+    botRuntimeState.lastPollAt = new Date().toISOString();
+
+    if (resp.ok && json?.ok && Array.isArray(json.result)) {
+      consecutivePollFailures = 0;
+      botRuntimeState.lastError = undefined;
+      botRuntimeState.running = true;
+      botRuntimeState.mode = 'POLLING';
+
+      for (const upd of json.result) {
+        if (typeof upd.update_id === 'number' && upd.update_id >= currentOffset) {
+          currentOffset = upd.update_id + 1;
+        }
+        botRuntimeState.totalUpdatesProcessed = (botRuntimeState.totalUpdatesProcessed || 0) + 1;
+        botRuntimeState.lastUpdateAt = new Date().toISOString();
+        try {
+          await processUpdateWithTimeout(currentToken, upd);
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'Update handling error';
+          botRuntimeState.lastError = msg;
+          console.warn('[Telegram Student Bot] Update handling note:', err);
+        }
+      }
+      nextDelayMs = 150;
+    } else {
+      consecutivePollFailures += 1;
+      const desc = json?.description || `HTTP ${resp.status}`;
+      botRuntimeState.lastError = desc;
+
+      if (resp.status === 429) {
+        const retryAfterSec = Number(json?.parameters?.retry_after || 5);
+        nextDelayMs = Math.min(60_000, Math.max(1_500, retryAfterSec * 1000));
+      } else if (resp.status === 409) {
+        if (/webhook/i.test(desc)) {
+          await callTelegramApi(currentToken, 'deleteWebhook', { drop_pending_updates: false });
+        }
+        nextDelayMs = Math.min(15_000, 4_000 * consecutivePollFailures);
+      } else {
+        nextDelayMs = Math.min(15_000, 2_000 * Math.pow(2, Math.min(3, consecutivePollFailures - 1)));
+      }
+    }
+  } catch (err: unknown) {
+    if (isShuttingDown || loopId !== activeLoopId) return;
+    consecutivePollFailures += 1;
+    const msg = err instanceof Error ? err.message : 'Polling error';
+    if (!msg.includes('AbortError')) {
+      botRuntimeState.lastError = msg;
+    }
+    nextDelayMs = Math.min(15_000, 2_000 * Math.pow(2, Math.min(3, consecutivePollFailures - 1)));
+  } finally {
+    if (!isShuttingDown && loopId === activeLoopId) {
+      if (pollingTimer) clearTimeout(pollingTimer);
+      pollingTimer = setTimeout(() => {
+        void runPollIteration(loopId, fallbackToken);
+      }, nextDelayMs);
+    }
+  }
+}
+
+function ensureWatchdogStarted(): void {
+  if (watchdogTimer) return;
+  watchdogTimer = setInterval(() => {
+    if (isShuttingDown) return;
+    const token = activeBotTokenGetter ? activeBotTokenGetter() : '';
+    if (!token) return;
+
+    // 1. Recover if bot became configured late or stopped unexpectedly
+    if (!botRuntimeState.running || botRuntimeState.mode === 'NONE') {
+      botRuntimeState.autoRestartCount = (botRuntimeState.autoRestartCount || 0) + 1;
+      console.warn('[Telegram 24/7 Watchdog] Bot was idle while configured — auto-restarting...');
+      void startTelegramStudentBot(activeBotTokenGetter!);
+      return;
+    }
+
+    // 2. Recover stalled polling loop (no fresh poll cycle in > 42s)
+    if (botRuntimeState.mode === 'POLLING') {
+      const staleMs = Date.now() - lastPollAttemptAtMs;
+      if (lastPollAttemptAtMs > 0 && staleMs > 42_000) {
+        botRuntimeState.autoRestartCount = (botRuntimeState.autoRestartCount || 0) + 1;
+        console.warn(`[Telegram 24/7 Watchdog] Polling stalled for ${Math.round(staleMs / 1000)}s — restarting poll loop...`);
+        clearPendingPollHandles();
+        activeLoopId += 1;
+        const loopId = activeLoopId;
+        lastPollAttemptAtMs = Date.now();
+        void runPollIteration(loopId, token);
+        return;
+      }
+
+      // Periodically clear any accidental webhook conflict if repeated failures accumulate
+      if (consecutivePollFailures >= 5 && Date.now() - lastWebhookHealthCheckAtMs > 60_000) {
+        lastWebhookHealthCheckAtMs = Date.now();
+        void callTelegramApi(token, 'deleteWebhook', { drop_pending_updates: false }).catch(() => null);
+      }
+      return;
+    }
+
+    // 3. In WEBHOOK mode, verify Telegram webhook health every 5 minutes and auto-fallback to polling if broken
+    if (botRuntimeState.mode === 'WEBHOOK' && Date.now() - lastWebhookHealthCheckAtMs > 5 * 60_000) {
+      lastWebhookHealthCheckAtMs = Date.now();
+      void callTelegramApi(token, 'getWebhookInfo')
+        .then((res) => {
+          if (!res.ok || !res.result || typeof res.result !== 'object') return;
+          const wh = res.result as { url?: string; last_error_date?: number; last_error_message?: string; pending_update_count?: number };
+          const recentErr = typeof wh.last_error_date === 'number' && Date.now() / 1000 - wh.last_error_date < 600;
+          if (!wh.url || (recentErr && (wh.pending_update_count || 0) > 5)) {
+            botRuntimeState.autoRestartCount = (botRuntimeState.autoRestartCount || 0) + 1;
+            botRuntimeState.lastError = wh.last_error_message || 'Webhook delivery interrupted; switching to 24/7 polling';
+            console.warn('[Telegram 24/7 Watchdog] Switching from unhealthy webhook to long-polling');
+            void startTelegramStudentBot(activeBotTokenGetter!, { forcePolling: true });
+          }
+        })
+        .catch(() => null);
+    }
+  }, 25_000);
+}
+
+export async function ensureTelegramStudentBotRunning(getBotToken: () => string): Promise<void> {
+  if (isShuttingDown) return;
+  activeBotTokenGetter = getBotToken;
+  const token = getBotToken();
+  if (!token) return;
+
+  const isHealthyPolling =
+    botRuntimeState.running &&
+    botRuntimeState.mode === 'POLLING' &&
+    lastPollAttemptAtMs > 0 &&
+    Date.now() - lastPollAttemptAtMs <= 42_000;
+  const isHealthyWebhook = botRuntimeState.running && botRuntimeState.mode === 'WEBHOOK';
+
+  if (isHealthyPolling || isHealthyWebhook) {
+    ensureWatchdogStarted();
+    return;
+  }
+
+  await startTelegramStudentBot(getBotToken);
+}
+
+export async function startTelegramStudentBot(
+  getBotToken: () => string,
+  options?: { forcePolling?: boolean }
+): Promise<void> {
+  if (startInFlightPromise) {
+    return startInFlightPromise;
+  }
+
+  startInFlightPromise = (async () => {
+    isShuttingDown = false;
+    activeBotTokenGetter = getBotToken;
+    ensureWatchdogStarted();
+
+    const botToken = getBotToken();
+    if (!botToken) {
+      clearPendingPollHandles();
+      activeLoopId += 1;
+      botRuntimeState = {
+        configured: false,
+        running: false,
+        mode: 'NONE',
+        pollCount: botRuntimeState.pollCount || 0,
+        totalUpdatesProcessed: botRuntimeState.totalUpdatesProcessed || 0,
+        autoRestartCount: botRuntimeState.autoRestartCount || 0,
+        watchdogActive: Boolean(watchdogTimer)
+      };
+      return;
+    }
+
+    if (!botStartedAtMs) botStartedAtMs = Date.now();
+    botRuntimeState = {
+      ...botRuntimeState,
+      configured: true,
+      running: false,
+      mode: 'NONE',
+      startedAt: new Date(botStartedAtMs).toISOString(),
+      watchdogActive: Boolean(watchdogTimer)
+    };
+
+    // Query bot profile (getMe) & warm Firestore snapshot immediately
+    const [me] = await Promise.all([
+      callTelegramApi(botToken, 'getMe'),
+      loadSystemDataSnapshot(true).catch(() => null)
+    ]);
+
+    if (me.ok && me.result && typeof me.result === 'object') {
+      const info = me.result as { username?: string; first_name?: string };
+      botRuntimeState.botUsername = info.username;
+      botRuntimeState.botFirstName = info.first_name;
+      botRuntimeState.botLink = info.username ? `https://t.me/${info.username}` : undefined;
+    } else {
+      botRuntimeState.lastError = me.description || 'Could not reach Telegram getMe';
+    }
+
+    // Only register a webhook when an explicitly verified public webhook URL is opted in;
+    // AI Studio *.run.app preview/shared URLs may sit behind an auth redirect (HTTP 302),
+    // which blocks Telegram webhook POSTs, so long-polling is the reliable default.
+    const explicitWebhookBase = String(process.env.TELEGRAM_WEBHOOK_BASE_URL || '').trim();
+    const webhookOptIn = String(process.env.TELEGRAM_ENABLE_WEBHOOK || '').trim().toLowerCase() === 'true';
+    const hasExplicitWebhookUrl =
+      !options?.forcePolling &&
+      process.env.NODE_ENV === 'production' &&
+      webhookOptIn &&
+      /^https:\/\/[a-z0-9.-]+/i.test(explicitWebhookBase) &&
+      !explicitWebhookBase.includes('MY_APP_URL');
+
+    if (hasExplicitWebhookUrl) {
+      const webhookUrl = `${explicitWebhookBase.replace(/\/+$/, '')}/api/telegram/webhook`;
+      const secretToken = getTelegramWebhookSecretToken(botToken);
+      const setRes = await callTelegramApi(botToken, 'setWebhook', {
+        url: webhookUrl,
+        secret_token: secretToken,
+        allowed_updates: ['message', 'callback_query'],
+        drop_pending_updates: false
+      });
+      if (setRes.ok) {
+        clearPendingPollHandles();
+        activeLoopId += 1;
+        botRuntimeState.mode = 'WEBHOOK';
+        botRuntimeState.running = true;
+        botRuntimeState.lastError = undefined;
+        console.log(`[Telegram Student Bot] 24/7 Webhook active for @${botRuntimeState.botUsername || 'bot'}`);
+        return;
+      }
+      botRuntimeState.lastError = setRes.description || 'Webhook registration failed; falling back to polling';
+    }
+
+    // Clear any stale webhook so getUpdates long-polling receives all updates 24/7
+    await callTelegramApi(botToken, 'deleteWebhook', { drop_pending_updates: false });
+
+    clearPendingPollHandles();
+    activeLoopId += 1;
+    const loopId = activeLoopId;
+    consecutivePollFailures = 0;
+    lastPollAttemptAtMs = Date.now();
+
+    botRuntimeState.mode = 'POLLING';
+    botRuntimeState.running = true;
+    console.log(`[Telegram Student Bot] 24/7 Long-polling active for @${botRuntimeState.botUsername || 'bot'}`);
+
+    void runPollIteration(loopId, botToken);
+
+    if (!shutdownHookRegistered) {
+      shutdownHookRegistered = true;
+      const stopBot = () => {
+        isShuttingDown = true;
+        botRuntimeState.running = false;
+        activeLoopId += 1;
+        clearPendingPollHandles();
+        if (watchdogTimer) {
+          clearInterval(watchdogTimer);
+          watchdogTimer = null;
+        }
+      };
+      process.once('SIGINT', stopBot);
+      process.once('SIGTERM', stopBot);
+    }
+  })().finally(() => {
+    startInFlightPromise = null;
+  });
+
+  return startInFlightPromise;
 }

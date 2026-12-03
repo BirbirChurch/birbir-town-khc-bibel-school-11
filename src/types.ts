@@ -76,6 +76,13 @@ export interface Course {
   code?: string; // e.g. "DIP-101", "BTH-201"
   academicYear?: string; // e.g. "2018", "2019"
   semester?: string; // e.g. "1", "2"
+  startDate?: string; // ISO YYYY-MM-DD session start date
+  endDate?: string; // ISO YYYY-MM-DD session end date
+  classStartTime?: string; // HH:mm (24h, e.g. "08:30")
+  classEndTime?: string; // HH:mm (24h, e.g. "10:30")
+  classDays?: string[]; // e.g. ['MON', 'WED']
+  oneWeekReminderSentAt?: string; // ISO timestamp when 1-week reminder email was sent
+  oneWeekReminderForDate?: string; // ISO YYYY-MM-DD for which 1-week reminder was dispatched
   remarks?: string;
   assessmentConfig?: CourseAssessmentConfig;
 }
@@ -313,10 +320,13 @@ export type AnnouncementCategory = 'REGISTRATION' | 'TUITION_PAYMENT' | 'CLASS_S
 
 export type AnnouncementTargetProgram = 'ALL' | 'Degree' | 'Diploma';
 
+export type AnnouncementAudience = 'STUDENTS' | 'TEACHERS' | 'BOTH';
+
 export interface SchoolAnnouncement {
   id: string;
   category: AnnouncementCategory;
   targetProgram: AnnouncementTargetProgram;
+  targetAudience?: AnnouncementAudience;
   academicYear: string;
   semester: string;
   title: string;

@@ -20,18 +20,22 @@ import {
   X
 } from 'lucide-react';
 import {
+  AnnouncementAudience,
   AnnouncementCategory,
   AnnouncementTargetProgram,
   DEFAULT_DEGREE_SEMESTER_FEE,
   DEFAULT_DIPLOMA_SEMESTER_FEE,
   SchoolAnnouncement,
-  Student
+  Student,
+  TeacherProfile
 } from '../types.ts';
 import { SchoolEmailRecipient, sendSchoolEmailInBatches } from '../utils/clientContext.ts';
 import { formatCalendarYear, formatProgram, formatSemester, useLanguage } from '../utils/i18n.tsx';
 
 interface StudentAnnouncementsManagerProps {
   students: Student[];
+  teacherProfiles?: TeacherProfile[];
+  teachers?: string[];
   announcements: SchoolAnnouncement[];
   currentYear: string;
   currentSemester: string;
@@ -75,6 +79,8 @@ const CATEGORY_META: Record<
 
 export const StudentAnnouncementsManager: React.FC<StudentAnnouncementsManagerProps> = ({
   students,
+  teacherProfiles = [],
+  teachers = [],
   announcements,
   currentYear,
   currentSemester,
@@ -88,11 +94,13 @@ export const StudentAnnouncementsManager: React.FC<StudentAnnouncementsManagerPr
   const { lang, t } = useLanguage();
 
   const [categoryFilter, setCategoryFilter] = useState<'ALL' | AnnouncementCategory>('ALL');
+  const [audienceFilter, setAudienceFilter] = useState<'ALL' | AnnouncementAudience>('ALL');
   const [showComposeModal, setShowComposeModal] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
 
   // Form state
   const [category, setCategory] = useState<AnnouncementCategory>('REGISTRATION');
+  const [targetAudience, setTargetAudience] = useState<AnnouncementAudience>('STUDENTS');
   const [targetProgram, setTargetProgram] = useState<AnnouncementTargetProgram>('ALL');
   const [academicYear, setAcademicYear] = useState<string>(currentYear);
   const [semester, setSemester] = useState<string>(currentSemester);
@@ -110,23 +118,45 @@ export const StudentAnnouncementsManager: React.FC<StudentAnnouncementsManagerPr
   );
 
   const targetStudentsWithEmail = useMemo(() => {
+    if (targetAudience === 'TEACHERS') return [];
     return students
       .filter((s) => s.graduationStatus !== 'DROPPED_OUT')
       .filter((s) => (targetProgram === 'ALL' ? true : s.program === targetProgram))
       .filter((s) => Boolean(s.email && s.email.trim()));
-  }, [students, targetProgram]);
+  }, [students, targetProgram, targetAudience]);
+
+  const targetTeachersWithEmail = useMemo(() => {
+    if (targetAudience === 'STUDENTS') return [];
+    const seen = new Set<string>();
+    const list: Array<{ name: string; email: string }> = [];
+    teacherProfiles.forEach((p) => {
+      const email = (p.email || '').trim();
+      if (email && !seen.has(email.toLowerCase())) {
+        seen.add(email.toLowerCase());
+        list.push({ name: p.teacherName || 'Instructor', email });
+      }
+    });
+    return list;
+  }, [teacherProfiles, targetAudience]);
 
   const targetStudentsCount = useMemo(() => {
+    if (targetAudience === 'TEACHERS') return 0;
     return students
       .filter((s) => s.graduationStatus !== 'DROPPED_OUT')
       .filter((s) => (targetProgram === 'ALL' ? true : s.program === targetProgram)).length;
-  }, [students, targetProgram]);
+  }, [students, targetProgram, targetAudience]);
+
+  const activeTeachersCount = useMemo(
+    () => teachers.filter((tr) => tr && !tr.includes('—')).length || teacherProfiles.length,
+    [teachers, teacherProfiles]
+  );
 
   const applyTemplate = (
     cat: AnnouncementCategory,
     yr = academicYear,
     sem = semester,
-    prog = targetProgram
+    prog = targetProgram,
+    aud: AnnouncementAudience = targetAudience
   ) => {
     const yrLabel = formatCalendarYear(yr, lang);
     const semLabel = formatSemester(sem, lang);
@@ -136,6 +166,36 @@ export const StudentAnnouncementsManager: React.FC<StudentAnnouncementsManagerPr
         : prog === 'Degree'
         ? t('ለድግሪ መርሐ ግብር ተማሪዎች', 'for Degree program students')
         : t('ለዲፕሎማ መርሐ ግብር ተማሪዎች', 'for Diploma program students');
+
+    if (aud === 'TEACHERS') {
+      setCategory(cat);
+      if (cat === 'CLASS_START') {
+        setDateRangeLabel(t('ሰኞ መስከረም 18 ቀን (ምሳሌ)', 'e.g. Monday, Meskerem 18'));
+        setTitle(
+          lang === 'en'
+            ? `Instructors Notice: Class Start & Schedule — ${yrLabel} (${semLabel})`
+            : `የመምህራን ማሳወቂያ፦ የትምህርት መጀመሪያ ቀንና የክፍለ ጊዜ ዝግጅት — ${yrLabel} (${semLabel})`
+        );
+        setMessage(
+          lang === 'en'
+            ? `Dear Instructors,\n\nClasses for ${yrLabel} (${semLabel}) will begin as scheduled. Please review your assigned course dates and teaching times in your Teacher Portal or via our Telegram Bot by typing your name.`
+            : `ውድ መምህራኖቻችን፦\n\nየ${yrLabel} ${semLabel} ትምህርት የሚጀመርበት ቀን በተገለጸው መሠረት ስለሆነ የምታስተምሯቸውን ኮርሶች፣ ቀናትና ሰዓታት በመምህራን ገጽ ወይም በቴሌግራም ቦት ላይ ስማችሁን በመጻፍ እንድታረጋግጡ በአክብሮት እናሳውቃለን።`
+        );
+      } else {
+        setDateRangeLabel('');
+        setTitle(
+          lang === 'en'
+            ? `Important Instructors Notice — ${yrLabel} (${semLabel})`
+            : `አስፈላጊ የመምህራን ስብሰባና መመሪያ ማሳወቂያ — ${yrLabel} (${semLabel})`
+        );
+        setMessage(
+          lang === 'en'
+            ? `Dear Bible School Instructors,\n\nPlease take note of the following important announcement regarding ${yrLabel} (${semLabel}) academic operations...`
+            : `ውድ የመጽሐፍ ቅዱስ ትምህርት ቤት መምህራን፦\n\nስለ ${yrLabel} ${semLabel} የትምህርት ሂደት እና የመምህራን አገልግሎት የሚከተለውን መልዕክት እንድትገነዘቡ በትህትና እናሳውቃለን...`
+        );
+      }
+      return;
+    }
 
     if (cat === 'REGISTRATION') {
       setCategory('REGISTRATION');
@@ -192,21 +252,26 @@ export const StudentAnnouncementsManager: React.FC<StudentAnnouncementsManagerPr
     }
   };
 
-  const openNewComposer = (presetCategory: AnnouncementCategory) => {
+  const openNewComposer = (
+    presetCategory: AnnouncementCategory,
+    presetAudience: AnnouncementAudience = 'STUDENTS'
+  ) => {
     setEditingId(null);
+    setTargetAudience(presetAudience);
     setTargetProgram('ALL');
     setAcademicYear(currentYear);
     setSemester(currentSemester);
     setPinned(true);
     setPublishToPortal(true);
     setAlsoEmailStudents(true);
-    applyTemplate(presetCategory, currentYear, currentSemester, 'ALL');
+    applyTemplate(presetCategory, currentYear, currentSemester, 'ALL', presetAudience);
     setShowComposeModal(true);
   };
 
   const openEditModal = (ann: SchoolAnnouncement) => {
     setEditingId(ann.id);
     setCategory(ann.category);
+    setTargetAudience(ann.targetAudience || 'STUDENTS');
     setTargetProgram(ann.targetProgram);
     setAcademicYear(ann.academicYear);
     setSemester(ann.semester);
@@ -222,14 +287,20 @@ export const StudentAnnouncementsManager: React.FC<StudentAnnouncementsManagerPr
   const buildEmailBody = (ann: {
     category: AnnouncementCategory;
     targetProgram: AnnouncementTargetProgram;
+    targetAudience?: AnnouncementAudience;
     academicYear: string;
     semester: string;
     dateRangeLabel?: string;
     message: string;
   }) => {
     const catLabel = lang === 'en' ? CATEGORY_META[ann.category].en : CATEGORY_META[ann.category].am;
+    const aud = ann.targetAudience || 'STUDENTS';
     const progLabel =
-      ann.targetProgram === 'ALL'
+      aud === 'TEACHERS'
+        ? t('ለሁሉም መምህራን', 'All Instructors')
+        : aud === 'BOTH'
+        ? t('ለሁሉም ተማሪዎች እና መምህራን', 'All Students & Instructors')
+        : ann.targetProgram === 'ALL'
         ? t('ሁሉም ተማሪዎች (ድግሪ እና ዲፕሎማ)', 'All Students (Degree & Diploma)')
         : formatProgram(ann.targetProgram, lang);
     const lines = [
@@ -244,35 +315,54 @@ export const StudentAnnouncementsManager: React.FC<StudentAnnouncementsManagerPr
     return lines.join('\n');
   };
 
-  const sendEmailToTargetStudents = async (ann: {
+  const sendEmailToTargets = async (ann: {
     category: AnnouncementCategory;
     targetProgram: AnnouncementTargetProgram;
+    targetAudience?: AnnouncementAudience;
     academicYear: string;
     semester: string;
     dateRangeLabel?: string;
     title: string;
     message: string;
   }) => {
-    const matching = students
-      .filter((s) => (ann.targetProgram === 'ALL' ? true : s.program === ann.targetProgram))
-      .filter((s) => Boolean(s.email && s.email.trim()));
+    const aud = ann.targetAudience || 'STUDENTS';
+    const recipients: SchoolEmailRecipient[] = [];
+    const seenEmails = new Set<string>();
 
-    if (matching.length === 0) {
+    if (aud === 'STUDENTS' || aud === 'BOTH') {
+      students
+        .filter((s) => s.graduationStatus !== 'DROPPED_OUT')
+        .filter((s) => (ann.targetProgram === 'ALL' ? true : s.program === ann.targetProgram))
+        .filter((s) => Boolean(s.email && s.email.trim()))
+        .forEach((s) => {
+          const em = s.email!.trim();
+          if (!seenEmails.has(em.toLowerCase())) {
+            seenEmails.add(em.toLowerCase());
+            recipients.push({ name: s.name, email: em, role: 'STUDENT' });
+          }
+        });
+    }
+
+    if (aud === 'TEACHERS' || aud === 'BOTH') {
+      teacherProfiles.forEach((p) => {
+        const em = (p.email || '').trim();
+        if (em && !seenEmails.has(em.toLowerCase())) {
+          seenEmails.add(em.toLowerCase());
+          recipients.push({ name: p.teacherName || 'Instructor', email: em, role: 'TEACHER' });
+        }
+      });
+    }
+
+    if (recipients.length === 0) {
       showNotify(
         t(
-          'ኢሜይል የተመዘገበላቸው ተማሪዎች አልተገኙም፤ በተማሪዎች ገጽ ላይ ማሳወቂያው ግን ለሁሉም ይታያል።',
-          'No students have emails attached yet; the notice is still visible inside all Student Portals.'
+          'ኢሜይል የተመዘገበላቸው ተቀባዮች አልተገኙም፤ በገጹ እና በቴሌግራም ቦት ላይ ማሳወቂያው ግን በቀጥታ ይታያል።',
+          'No recipients have emails attached yet; the notice is still visible on the portals and Telegram bot.'
         ),
         'info'
       );
       return 0;
     }
-
-    const recipients: SchoolEmailRecipient[] = matching.map((s) => ({
-      name: s.name,
-      email: s.email!.trim(),
-      role: 'STUDENT'
-    }));
 
     const resp = await sendSchoolEmailInBatches({
       recipients,
@@ -285,8 +375,8 @@ export const StudentAnnouncementsManager: React.FC<StudentAnnouncementsManagerPr
     if (resp.ok && resp.sentCount > 0) {
       showNotify(
         t(
-          `✉️ ማሳወቂያው ለ${resp.sentCount} ተማሪዎች በኢሜይል በስኬት ተልኳል!`,
-          `✉️ Announcement emailed to ${resp.sentCount} student(s)!`
+          `✉️ ማሳወቂያው ለ${resp.sentCount} ተቀባዮች በኢሜይል በስኬት ተልኳል!`,
+          `✉️ Announcement emailed to ${resp.sentCount} recipient(s)!`
         ),
         'success'
       );
@@ -295,8 +385,8 @@ export const StudentAnnouncementsManager: React.FC<StudentAnnouncementsManagerPr
     if (resp.status === 'PENDING_CONFIG') {
       showNotify(
         t(
-          'የሰርቨር ኢሜይል አልተዋቀረም፤ ማሳወቂያው በተማሪዎች ገጽ ላይ በቀጥታ እንዲታይ ተደርጓል።',
-          'Server SMTP not configured; the notice has been published to the Student Portal.'
+          'የሰርቨር ኢሜይል አልተዋቀረም፤ ማሳወቂያው በገጹ እና በቴሌግራም ቦት ላይ በቀጥታ እንዲታይ ተደርጓል።',
+          'Server SMTP not configured; the notice has been published to portals & Telegram bot.'
         ),
         'warning'
       );
@@ -324,9 +414,10 @@ export const StudentAnnouncementsManager: React.FC<StudentAnnouncementsManagerPr
     try {
       let sentCount = 0;
       if (alsoEmailStudents) {
-        sentCount = await sendEmailToTargetStudents({
+        sentCount = await sendEmailToTargets({
           category,
           targetProgram,
+          targetAudience,
           academicYear,
           semester,
           dateRangeLabel,
@@ -342,6 +433,7 @@ export const StudentAnnouncementsManager: React.FC<StudentAnnouncementsManagerPr
           id: existing?.id || `ann_${now}_${Math.random().toString(36).slice(2, 6)}`,
           category,
           targetProgram,
+          targetAudience,
           academicYear,
           semester,
           title: title.trim(),
@@ -368,7 +460,7 @@ export const StudentAnnouncementsManager: React.FC<StudentAnnouncementsManagerPr
   const handleRebroadcastEmail = async (ann: SchoolAnnouncement) => {
     setIsSubmitting(true);
     try {
-      const sentCount = await sendEmailToTargetStudents(ann);
+      const sentCount = await sendEmailToTargets(ann);
       if (sentCount > 0) {
         const now = Date.now();
         await onSaveAnnouncement({
@@ -384,12 +476,17 @@ export const StudentAnnouncementsManager: React.FC<StudentAnnouncementsManagerPr
   };
 
   const filteredAnnouncements = useMemo(() => {
-    const list = announcements.filter((a) => categoryFilter === 'ALL' || a.category === categoryFilter);
+    const list = announcements.filter((a) => {
+      if (categoryFilter !== 'ALL' && a.category !== categoryFilter) return false;
+      const aud = a.targetAudience || 'STUDENTS';
+      if (audienceFilter !== 'ALL' && aud !== audienceFilter) return false;
+      return true;
+    });
     return [...list].sort((a, b) => {
       if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
       return b.updatedAtMs - a.updatedAtMs;
     });
-  }, [announcements, categoryFilter]);
+  }, [announcements, categoryFilter, audienceFilter]);
 
   const studentsWithEmailTotal = useMemo(
     () => students.filter((s) => s.graduationStatus !== 'DROPPED_OUT' && Boolean(s.email && s.email.trim())).length,
@@ -404,28 +501,38 @@ export const StudentAnnouncementsManager: React.FC<StudentAnnouncementsManagerPr
           <div className="space-y-1.5 max-w-2xl">
             <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-400/20 text-amber-300 border border-amber-400/40 text-[11px] font-bold">
               <Megaphone className="w-3.5 h-3.5" />
-              <span>{t('የተማሪዎች ይፋዊ ማሳወቂያ ማዕከል', 'Official Student Notice & Broadcast Center')}</span>
+              <span>{t('የተማሪዎችና የመምህራን ይፋዊ ማሳወቂያ ማዕከል', 'Official Student & Instructor Notice Center')}</span>
             </span>
             <h3 className="text-lg sm:text-2xl font-black text-white flex items-center gap-2.5">
               <Bell className="w-6 h-6 text-amber-400 shrink-0" />
-              <span>{t('ለሁሉም ተማሪዎች ማሳወቂያ መላኪያና መለጠፊያ', 'Student Notices & Announcements')}</span>
+              <span>{t('ለተማሪዎች እና ለመምህራን ማሳወቂያ መላኪያና መለጠፊያ', 'Student & Teacher Notices & Announcements')}</span>
             </h3>
             <p className="text-xs sm:text-sm text-emerald-100/90 leading-relaxed">
               {t(
-                'የመመዘገቢያ ወቅት፣ የክፍያ ጊዜ፣ ትምህርት የሚጀመርበት ጊዜ እና ለተለያዩ ጉዳዮች ማሳወቂያዎችን በተማሪዎች ገጽ ላይ ይለጥፉ እንዲሁም በኢሜይል ለሁሉም ተማሪዎች በአንድ ጊዜ ይላኩ።',
-                'Publish notices for Registration Period, Tuition Payment Period, Class Start Date, and General Updates directly to the Student Portal and broadcast via email.'
+                'የመመዘገቢያ ወቅት፣ የክፍያ ጊዜ፣ ትምህርት የሚጀመርበት ጊዜ እና ለመምህራን የተቀመጡ ማስታወቂያዎችን በየገጹ እና በቴሌግራም ቦት ላይ ይለጥፉ እንዲሁም በኢሜይል ይላኩ።',
+                'Publish notices for Students, Instructors, or Both directly to portals, Telegram Bot, and email broadcast.'
               )}
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={() => openNewComposer('REGISTRATION')}
-            className="inline-flex items-center gap-1.5 bg-amber-500 hover:bg-amber-600 text-slate-950 font-black text-xs px-4 py-2.5 rounded-xl shadow-md cursor-pointer min-h-[42px]"
-          >
-            <Plus className="w-4 h-4" />
-            <span>{t('አዲስ ማሳወቂያ ፍጠር', 'New Student Notice')}</span>
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => openNewComposer('GENERAL', 'TEACHERS')}
+              className="inline-flex items-center gap-1.5 bg-indigo-500 hover:bg-indigo-600 text-white font-black text-xs px-4 py-2.5 rounded-xl shadow-md cursor-pointer min-h-[42px]"
+            >
+              <Users className="w-4 h-4" />
+              <span>{t('የመምህራን ማስታወቂያ ፍጠር', 'New Teacher Notice')}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => openNewComposer('REGISTRATION', 'STUDENTS')}
+              className="inline-flex items-center gap-1.5 bg-amber-500 hover:bg-amber-600 text-slate-950 font-black text-xs px-4 py-2.5 rounded-xl shadow-md cursor-pointer min-h-[42px]"
+            >
+              <Plus className="w-4 h-4" />
+              <span>{t('የተማሪዎች ማሳወቂያ ፍጠር', 'New Student Notice')}</span>
+            </button>
+          </div>
         </div>
 
         {/* Quick 1-Click Preset Cards for the 4 Requested Announcement Types */}
@@ -500,7 +607,7 @@ export const StudentAnnouncementsManager: React.FC<StudentAnnouncementsManagerPr
         </div>
       </div>
 
-      {/* Category Filter Strip */}
+      {/* Category & Audience Filter Strip */}
       <div className="bg-white rounded-3xl p-3.5 shadow-sm border border-slate-200/80 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap gap-1.5 text-xs">
           {(
@@ -526,9 +633,33 @@ export const StudentAnnouncementsManager: React.FC<StudentAnnouncementsManagerPr
             </button>
           ))}
         </div>
-        <span className="text-xs font-bold text-slate-500">
-          {filteredAnnouncements.length} {t('ማሳወቂያ(ዎች)', 'notice(s)')}
-        </span>
+
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <div className="flex items-center gap-1 bg-indigo-50 p-1 rounded-xl border border-indigo-200">
+            {(
+              [
+                { id: 'ALL', label: t('ሁሉም ታዳሚ', 'All') },
+                { id: 'STUDENTS', label: t('ተማሪዎች', 'Students') },
+                { id: 'TEACHERS', label: t('መምህራን', 'Teachers') },
+                { id: 'BOTH', label: t('ተማሪ + መምህር', 'Both') }
+              ] as const
+            ).map((aud) => (
+              <button
+                key={aud.id}
+                type="button"
+                onClick={() => setAudienceFilter(aud.id)}
+                className={`px-2.5 py-1 rounded-lg font-bold transition-all cursor-pointer ${
+                  audienceFilter === aud.id ? 'bg-indigo-700 text-white shadow-2xs' : 'text-indigo-900 hover:bg-indigo-100'
+                }`}
+              >
+                {aud.label}
+              </button>
+            ))}
+          </div>
+          <span className="text-xs font-bold text-slate-500">
+            {filteredAnnouncements.length} {t('ማሳወቂያ(ዎች)', 'notice(s)')}
+          </span>
+        </div>
       </div>
 
       {/* Announcements List */}
@@ -537,8 +668,8 @@ export const StudentAnnouncementsManager: React.FC<StudentAnnouncementsManagerPr
           <Megaphone className="w-10 h-10 text-slate-300 mx-auto" />
           <p className="text-xs font-bold">
             {t(
-              'ገና ምንም ማሳወቂያ አልተለጠፈም፤ ከላይ ያሉትን አዝራሮች ተጭነው የመመዘገቢያ ወቅት፣ የክፍያ ጊዜ ወይም ትምህርት መጀመሪያ ቀን ያሳውቁ።',
-              'No announcements published yet. Use the preset cards above to announce Registration, Payment, or Class Start dates.'
+              'ገና ምንም ማሳወቂያ አልተለጠፈም፤ ከላይ ያሉትን አዝራሮች ተጭነው ለተማሪዎች ወይም ለመምህራን ማሳወቂያ ይፍጠሩ።',
+              'No announcements published yet. Use the buttons above to publish notices for Students or Instructors.'
             )}
           </p>
         </div>
@@ -546,6 +677,7 @@ export const StudentAnnouncementsManager: React.FC<StudentAnnouncementsManagerPr
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {filteredAnnouncements.map((ann) => {
             const meta = CATEGORY_META[ann.category] || CATEGORY_META.GENERAL;
+            const aud = ann.targetAudience || 'STUDENTS';
             return (
               <div
                 key={ann.id}
@@ -559,9 +691,21 @@ export const StudentAnnouncementsManager: React.FC<StudentAnnouncementsManagerPr
                       <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-black border ${meta.badgeClass}`}>
                         {lang === 'en' ? meta.en : meta.am}
                       </span>
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700">
-                        {ann.targetProgram === 'ALL'
-                          ? t('ሁሉም ተማሪዎች', 'All Students')
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
+                          aud === 'TEACHERS'
+                            ? 'bg-indigo-100 text-indigo-900 border border-indigo-200'
+                            : aud === 'BOTH'
+                            ? 'bg-teal-100 text-teal-900 border border-teal-200'
+                            : 'bg-slate-100 text-slate-700'
+                        }`}
+                      >
+                        {aud === 'TEACHERS'
+                          ? t('👨‍🏫 ለመምህራን', '👨‍🏫 Teachers')
+                          : aud === 'BOTH'
+                          ? t('🏫 ለተማሪዎች እና መምህራን', '🏫 Students & Teachers')
+                          : ann.targetProgram === 'ALL'
+                          ? t('🎓 ሁሉም ተማሪዎች', '🎓 All Students')
                           : formatProgram(ann.targetProgram, lang)}
                       </span>
                       {ann.pinned && (
@@ -685,6 +829,40 @@ export const StudentAnnouncementsManager: React.FC<StudentAnnouncementsManagerPr
             </div>
 
             <form onSubmit={handleSave} className="p-4 sm:p-5 space-y-3.5 text-xs overflow-y-auto flex-1">
+              {/* Audience Selector (Students / Teachers / Both) */}
+              <div>
+                <label className="block font-bold text-slate-700 mb-1.5">
+                  {t('ማሳወቂያው የሚደርሳቸው አካላት (Target Audience)', 'Notice Audience')}
+                </label>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(
+                    [
+                      { id: 'STUDENTS', am: '🎓 ለተማሪዎች', en: '🎓 Students' },
+                      { id: 'TEACHERS', am: '👨‍🏫 ለመምህራን', en: '👨‍🏫 Teachers' },
+                      { id: 'BOTH', am: '🏫 ለሁሉም (ተማሪ + መምህር)', en: '🏫 Both' }
+                    ] as const
+                  ).map((aud) => (
+                    <button
+                      key={aud.id}
+                      type="button"
+                      onClick={() => {
+                        setTargetAudience(aud.id);
+                        if (!editingId) {
+                          applyTemplate(category, academicYear, semester, targetProgram, aud.id);
+                        }
+                      }}
+                      className={`px-2.5 py-2 rounded-xl text-[11px] font-bold border transition-all cursor-pointer ${
+                        targetAudience === aud.id
+                          ? 'bg-indigo-700 text-white border-indigo-800 shadow-xs'
+                          : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      {lang === 'en' ? aud.en : aud.am}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               {/* Category Quick Switcher */}
               <div>
                 <label className="block font-bold text-slate-700 mb-1.5">
@@ -697,7 +875,7 @@ export const StudentAnnouncementsManager: React.FC<StudentAnnouncementsManagerPr
                       type="button"
                       onClick={() => {
                         if (!editingId) {
-                          applyTemplate(cat, academicYear, semester, targetProgram);
+                          applyTemplate(cat, academicYear, semester, targetProgram, targetAudience);
                         } else {
                           setCategory(cat);
                         }
@@ -717,16 +895,17 @@ export const StudentAnnouncementsManager: React.FC<StudentAnnouncementsManagerPr
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                 <div>
                   <label className="block font-bold text-slate-700 mb-1">
-                    {t('ተመልካች ተማሪዎች', 'Target Students')}
+                    {t('ተመልካች ፕሮግራም', 'Target Program')}
                   </label>
                   <select
                     value={targetProgram}
+                    disabled={targetAudience === 'TEACHERS'}
                     onChange={(e) => setTargetProgram(e.target.value as AnnouncementTargetProgram)}
-                    className="w-full p-2.5 border rounded-xl bg-slate-50 border-slate-300 font-bold cursor-pointer"
+                    className="w-full p-2.5 border rounded-xl bg-slate-50 border-slate-300 font-bold cursor-pointer disabled:opacity-60"
                   >
-                    <option value="ALL">{t('ሁሉም ተማሪዎች (ድግሪ እና ዲፕሎማ)', 'All Students')}</option>
-                    <option value="Degree">{t('የድግሪ ተማሪዎች ብቻ', 'Degree Only')}</option>
-                    <option value="Diploma">{t('የዲፕሎማ ተማሪዎች ብቻ', 'Diploma Only')}</option>
+                    <option value="ALL">{t('ሁሉም (ድግሪ እና ዲፕሎማ)', 'All Programs')}</option>
+                    <option value="Degree">{t('የድግሪ ብቻ', 'Degree Only')}</option>
+                    <option value="Diploma">{t('የዲፕሎማ ብቻ', 'Diploma Only')}</option>
                   </select>
                 </div>
 
@@ -806,10 +985,20 @@ export const StudentAnnouncementsManager: React.FC<StudentAnnouncementsManagerPr
                     className="rounded border-slate-300 text-emerald-700"
                   />
                   <span className="font-bold text-slate-800">
-                    {t(
-                      `በሁሉም ተማሪዎች ገጽ ላይ በይፋ ለጥፍ (${targetStudentsCount} ተማሪዎች)`,
-                      `Publish on Student Portal Notice Board (${targetStudentsCount} students)`
-                    )}
+                    {targetAudience === 'TEACHERS'
+                      ? t(
+                          `በመምህራን ገጽ እና በቴሌግራም ቦት ላይ ለጥፍ (${activeTeachersCount} መምህራን)`,
+                          `Publish on Teacher Portal & Telegram Bot (${activeTeachersCount} instructors)`
+                        )
+                      : targetAudience === 'BOTH'
+                      ? t(
+                          `በተማሪዎች፣ በመምህራን ገጽ እና በቴሌግራም ቦት ላይ ለጥፍ`,
+                          `Publish on Student & Teacher Portals + Telegram Bot`
+                        )
+                      : t(
+                          `በሁሉም ተማሪዎች ገጽ እና በቴሌግራም ቦት ላይ ለጥፍ (${targetStudentsCount} ተማሪዎች)`,
+                          `Publish on Student Portal & Telegram Bot (${targetStudentsCount} students)`
+                        )}
                   </span>
                 </label>
 
@@ -822,8 +1011,8 @@ export const StudentAnnouncementsManager: React.FC<StudentAnnouncementsManagerPr
                   />
                   <span className="font-bold text-sky-900">
                     {t(
-                      `በተጨማሪም ኢሜይል ላላቸው ተማሪዎች በሙሉ በኢሜይል ላክ (${targetStudentsWithEmail.length} ተማሪዎች)`,
-                      `Also broadcast via Email (${targetStudentsWithEmail.length} student(s) with email)`
+                      `በተጨማሪም ኢሜይል ላላቸው በኢሜይል ላክ (${targetStudentsWithEmail.length + targetTeachersWithEmail.length} ተቀባዮች)`,
+                      `Also broadcast via Email (${targetStudentsWithEmail.length + targetTeachersWithEmail.length} recipient(s))`
                     )}
                   </span>
                 </label>
@@ -836,7 +1025,7 @@ export const StudentAnnouncementsManager: React.FC<StudentAnnouncementsManagerPr
                     className="rounded border-slate-300 text-amber-600"
                   />
                   <span className="font-semibold text-slate-700">
-                    {t('ከላይ ሰክተህ አሳይ (Pin to top)', 'Pin notice to top of Student Portal')}
+                    {t('ከላይ ሰክተህ አሳይ (Pin to top)', 'Pin notice to top of portal')}
                   </span>
                 </label>
               </div>

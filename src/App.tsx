@@ -185,29 +185,29 @@ function mergeCoursesWithPreloaded(incomingCourses: Course[]): Course[] {
     incomingCourses.forEach((c) => {
       if (!c || !c.id || deletedSet.has(c.id)) return;
 
-      // Core 2019 preloaded courses must remain strictly semester 1
+      // Core 2019 preloaded courses default to 2019 semester 1 unless explicitly moved/updated
       if (c.id.startsWith('deg_c') || c.id.startsWith('dip_c')) {
         const existing = map.get(c.id);
         map.set(c.id, {
           ...(existing || c),
           ...c,
-          academicYear: '2019',
-          semester: '1'
+          academicYear: c.academicYear || '2019',
+          semester: c.semester || '1'
         });
         return;
       }
 
       // 2018 historical courses
       if (c.id.startsWith('dip_sem1') || c.id.startsWith('dip_2018_sem1')) {
-        map.set(c.id, { ...c, academicYear: '2018', semester: '1' });
+        map.set(c.id, { ...c, academicYear: c.academicYear || '2018', semester: c.semester || '1' });
         return;
       }
       if (c.id.startsWith('dip_sem2') || c.id.startsWith('dip_2018_sem2')) {
-        map.set(c.id, { ...c, academicYear: '2018', semester: '2' });
+        map.set(c.id, { ...c, academicYear: c.academicYear || '2018', semester: c.semester || '2' });
         return;
       }
 
-      // Purge any unwanted/duplicate 2019 2nd semester courses unless explicitly created
+      // Purge any stale unprefixed 2019 2nd semester remnants unless explicitly created/promoted (c_ prefix) or explicitly marked
       const yr = c.academicYear || (c.schedule && c.schedule.includes('2018') ? '2018' : '2019');
       const sem = c.semester || (c.schedule && c.schedule.includes('2ኛ') ? '2' : '1');
       if (yr === '2019' && sem === '2' && !c.id.includes('2018') && !c.id.startsWith('dip_sem') && !c.id.startsWith('c_')) {
@@ -3459,6 +3459,7 @@ export default function App() {
                 teachers={teachers}
                 churchLogo={churchLogo}
                 officialConfig={officialConfig}
+                announcements={announcements}
               />
             )}
 

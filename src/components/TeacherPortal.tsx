@@ -32,7 +32,10 @@ import {
   CheckCheck,
   Copy,
   Loader2,
-  Cloud
+  Cloud,
+  Bell,
+  Clock,
+  Pin
 } from 'lucide-react';
 import {
   AssessmentCriterionItem,
@@ -40,9 +43,14 @@ import {
   CourseAssessmentConfig,
   GradeBreakdown,
   OfficialSignaturesConfig,
+  SchoolAnnouncement,
   Student,
   UserRole
 } from '../types.ts';
+import {
+  formatIsoDateToDual,
+  getCourseScheduleStatus
+} from '../utils/ethiopianCalendar.ts';
 import { sortStudentsByAmharicName } from '../utils/amharicSort.ts';
 
 import {
@@ -105,6 +113,7 @@ interface TeacherPortalProps {
   teachers?: string[];
   churchLogo?: string;
   officialConfig?: OfficialSignaturesConfig;
+  announcements?: SchoolAnnouncement[];
 }
 
 export const TeacherPortal: React.FC<TeacherPortalProps> = ({
@@ -120,13 +129,24 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = ({
   userRole = 'TEACHER',
   teachers = [],
   churchLogo,
-  officialConfig
+  officialConfig,
+  announcements = []
 }) => {
   const { lang, t } = useLanguage();
   const isElevatedRole = userRole === 'ADMIN' || userRole === 'DEAN' || userRole === 'REGISTRAR';
   const [selectedAcademicYearFilter, setSelectedAcademicYearFilter] = useState<string>('ALL');
   const [selectedSemesterFilter, setSelectedSemesterFilter] = useState<string>('ALL');
   const [selectedTeacherFilter, setSelectedTeacherFilter] = useState<string>('ALL');
+  const [showTeacherNotices, setShowTeacherNotices] = useState(true);
+
+  const teacherAnnouncements = useMemo(() => {
+    return announcements
+      .filter((a) => a.active && (a.targetAudience === 'TEACHERS' || a.targetAudience === 'BOTH'))
+      .sort((a, b) => {
+        if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
+        return (b.updatedAtMs || b.createdAtMs || 0) - (a.updatedAtMs || a.createdAtMs || 0);
+      });
+  }, [announcements]);
 
   const teacherCourses: Course[] = useMemo(() => {
     return isElevatedRole
@@ -1163,9 +1183,22 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = ({
               onChange={(e) => setSelectedAcademicYearFilter(e.target.value)}
               className="font-bold bg-transparent text-blue-950 focus:outline-none cursor-pointer w-full min-w-0"
             >
-              <option value="ALL">{t('ሁሉም ዓ/ም (2018 እና 2019)', 'All Years (2018 & 2019)')}</option>
+              <option value="ALL">{t('ሁሉም ዓ/ም', 'All Years')}</option>
               <option value="2018">{t('2018 ዓ/ም (የድፕሎማ ተመራቂዎች)', '2018 E.C. (Diploma Graduates)')}</option>
               <option value="2019">{t('2019 ዓ/ም', '2019 E.C.')}</option>
+              {Array.from(
+                new Set([
+                  currentYear,
+                  ...courses.map((c) => c.academicYear).filter((y): y is string => Boolean(y))
+                ])
+              )
+                .filter((y) => y && y !== '2018' && y !== '2019')
+                .sort()
+                .map((y) => (
+                  <option key={y} value={y}>
+                    {formatCalendarYear(y, lang)}
+                  </option>
+                ))}
             </select>
           </div>
 
@@ -1211,6 +1244,87 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Teacher Notices & Announcements (ለመምህራን የተላለፉ ማስታወቂያዎች) */}
+      {teacherAnnouncements.length > 0 && (
+        <div className="bg-gradient-to-br from-indigo-50/90 via-white to-amber-50/70 rounded-3xl border border-indigo-200/80 shadow-xs overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setShowTeacherNotices((prev) => !prev)}
+            className="w-full px-4 sm:px-5 py-3 flex items-center justify-between gap-3 text-left hover:bg-indigo-50/60 transition-colors cursor-pointer"
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-9 h-9 rounded-xl bg-indigo-900 text-amber-300 flex items-center justify-center shrink-0 shadow-2xs">
+                <Bell className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h3 className="text-xs sm:text-sm font-black text-indigo-950 truncate">
+                    {t('የመምህራን ማሳወቂያዎች እና መመሪያዎች', 'Instructor Notices & Announcements')}
+                  </h3>
+                  <span className="bg-indigo-900 text-white text-[10px] font-black px-2 py-0.5 rounded-full">
+                    {teacherAnnouncements.length}
+                  </span>
+                </div>
+                <p className="text-[10px] sm:text-[11px] text-slate-600 truncate">
+                  {t(
+                    'ከአድሚንና ከዋና ዲን ለመምህራን የተላለፉ የትምህርት ሰሌዳና የስብሰባ ማስታወቂያዎች',
+                    'Official schedule alerts and staff notices from Admin & Academic Dean'
+                  )}
+                </p>
+              </div>
+            </div>
+            {showTeacherNotices ? (
+              <ChevronUp className="w-4 h-4 text-slate-500 shrink-0" />
+            ) : (
+              <ChevronDown className="w-4 h-4 text-slate-500 shrink-0" />
+            )}
+          </button>
+
+          {showTeacherNotices && (
+            <div className="px-4 sm:px-5 pb-4 grid grid-cols-1 md:grid-cols-2 gap-2.5">
+              {teacherAnnouncements.map((ann) => (
+                <div
+                  key={ann.id}
+                  className={`rounded-2xl p-3.5 border shadow-2xs ${
+                    ann.pinned
+                      ? 'bg-amber-50/90 border-amber-300'
+                      : 'bg-white border-indigo-100'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      {ann.pinned && (
+                        <span className="inline-flex items-center gap-1 text-[10px] font-black px-2 py-0.5 rounded-full bg-amber-500 text-slate-950">
+                          <Pin className="w-2.5 h-2.5" />
+                          {t('ዋና', 'Pinned')}
+                        </span>
+                      )}
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-900">
+                        {ann.targetAudience === 'BOTH'
+                          ? t('ለመምህራን እና ተማሪዎች', 'Staff & Students')
+                          : t('ለመምህራን ብቻ', 'Instructors Only')}
+                      </span>
+                    </div>
+                    {ann.dateRangeLabel && (
+                      <span className="text-[10px] font-bold text-slate-500 shrink-0">
+                        🗓 {ann.dateRangeLabel}
+                      </span>
+                    )}
+                  </div>
+                  <h4 className="text-xs sm:text-sm font-black text-slate-900 mt-1.5">{ann.title}</h4>
+                  <p className="text-xs text-slate-700 mt-1 whitespace-pre-line leading-relaxed">{ann.message}</p>
+                  {ann.publishedBy && (
+                    <p className="text-[10px] text-slate-400 font-semibold mt-2">
+                      — {ann.publishedBy}
+                    </p>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {accessibleCourses.length === 0 ? (
         <div className="bg-white rounded-3xl p-12 text-center border border-slate-200/80 shadow-xs space-y-2">
@@ -1260,20 +1374,80 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = ({
               </div>
             </div>
 
-            <div className="bg-gradient-to-br from-indigo-800 to-slate-900 text-white rounded-2xl sm:rounded-3xl p-3.5 sm:p-5 shadow-sm relative overflow-hidden">
-              <div className="flex justify-between items-start gap-2">
-                <div className="min-w-0">
-                  <p className="text-[10px] sm:text-[11px] font-bold text-indigo-200 uppercase tracking-wider truncate">{t('የቀን ሰሌዳ', 'Schedule')}</p>
-                  <h4 className="text-xs sm:text-sm font-black text-amber-300 mt-1 truncate">
-                    {activeCourse?.schedule ? formatSchedule(activeCourse.schedule, lang) : t('አልተወሰነም', 'Not Set')}
-                  </h4>
-                  <p className="text-[10px] sm:text-[11px] text-indigo-200 mt-1">{t('ክሬዲት:', 'Credits:')} {activeCourse?.credits || 0}</p>
+            {(() => {
+              const schedStatus = activeCourse
+                ? getCourseScheduleStatus(activeCourse)
+                : null;
+              const startDual = activeCourse?.startDate ? formatIsoDateToDual(activeCourse.startDate) : null;
+              const endDual = activeCourse?.endDate ? formatIsoDateToDual(activeCourse.endDate) : null;
+              const dateRangeHeading = startDual
+                ? lang === 'en'
+                  ? endDual
+                    ? `${startDual.ethiopianDateEn} – ${endDual.ethiopianDateEn}`
+                    : startDual.ethiopianDateEn
+                  : endDual
+                  ? `${startDual.ethiopianDateAm} – ${endDual.ethiopianDateAm}`
+                  : startDual.ethiopianDateAm
+                : activeCourse?.schedule
+                ? formatSchedule(activeCourse.schedule, lang)
+                : t('አልተወሰነም', 'Not Set');
+              const gregSubLine = startDual
+                ? endDual
+                  ? `${startDual.gregorianDateEn} – ${endDual.gregorianDateEn}`
+                  : startDual.gregorianDateEn
+                : '';
+              const daysText = lang === 'en' ? schedStatus?.daysLabelEn : schedStatus?.daysLabelAm;
+              const timeText = lang === 'en' ? schedStatus?.timeDualEn : schedStatus?.timeDualAm;
+
+              return (
+                <div className="bg-gradient-to-br from-indigo-800 to-slate-900 text-white rounded-2xl sm:rounded-3xl p-3.5 sm:p-5 shadow-sm relative overflow-hidden">
+                  <div className="flex justify-between items-start gap-2">
+                    <div className="min-w-0">
+                      <p className="text-[10px] sm:text-[11px] font-bold text-indigo-200 uppercase tracking-wider truncate">
+                        {t('የትምህርት ቀንና ሰዓት', 'Class Date & Time')}
+                      </p>
+                      <h4 className="text-xs sm:text-sm font-black text-amber-300 mt-1 truncate" title={dateRangeHeading}>
+                        {dateRangeHeading}
+                      </h4>
+                      {gregSubLine && (
+                        <p className="text-[10px] text-indigo-100/90 mt-0.5 truncate" title={gregSubLine}>
+                          {gregSubLine}
+                        </p>
+                      )}
+                      {(daysText || timeText) && (
+                        <p className="text-[10px] text-emerald-200 mt-0.5 flex items-center gap-1 truncate" title={[daysText, timeText].filter(Boolean).join(' · ')}>
+                          <Clock className="w-3 h-3 shrink-0" />
+                          <span className="truncate">
+                            {[daysText, timeText].filter(Boolean).join(' · ')}
+                          </span>
+                        </p>
+                      )}
+                      {schedStatus && schedStatus.phase !== 'UNSCHEDULED' && (
+                        <span
+                          className={`inline-block mt-1.5 text-[10px] font-black px-2 py-0.5 rounded-full ${
+                            schedStatus.isOneWeekWindow || schedStatus.phase === 'TODAY'
+                              ? 'bg-amber-400 text-slate-950'
+                              : schedStatus.phase === 'ONGOING'
+                              ? 'bg-emerald-400 text-slate-950'
+                              : 'bg-white/15 text-indigo-100'
+                          }`}
+                        >
+                          {lang === 'en' ? schedStatus.countdownEn : schedStatus.countdownAm}
+                        </span>
+                      )}
+                      {!startDual && (
+                        <p className="text-[10px] sm:text-[11px] text-indigo-200 mt-1">
+                          {t('ክሬዲት:', 'Credits:')} {activeCourse?.credits || 0}
+                        </p>
+                      )}
+                    </div>
+                    <div className="p-2 sm:p-3 bg-white/10 rounded-xl sm:rounded-2xl backdrop-blur-xs shrink-0">
+                      <Calendar className="w-5 h-5 sm:w-6 sm:h-6 text-indigo-300" />
+                    </div>
+                  </div>
                 </div>
-                <div className="p-2 sm:p-3 bg-white/10 rounded-xl sm:rounded-2xl backdrop-blur-xs shrink-0">
-                  <Calendar className="w-5 h-5 sm:w-6 sm:h-6 text-indigo-300" />
-                </div>
-              </div>
-            </div>
+              );
+            })()}
 
             <div className="bg-gradient-to-br from-cyan-800 to-blue-950 text-white rounded-2xl sm:rounded-3xl p-3.5 sm:p-5 shadow-sm relative overflow-hidden">
               <div className="flex justify-between items-start gap-2">

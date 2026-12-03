@@ -276,13 +276,14 @@ service cloud.firestore {
           'createdAtIso', 'createdAtMs', 'updatedAtIso', 'updatedAtMs'
         ])
         && data.keys().hasOnly([
-          'id', 'category', 'targetProgram', 'academicYear', 'semester',
+          'id', 'category', 'targetProgram', 'targetAudience', 'academicYear', 'semester',
           'title', 'message', 'dateRangeLabel', 'pinned', 'active', 'emailBroadcastCount',
           'publishedBy', 'publishedByRole', 'createdAtIso', 'createdAtMs', 'updatedAtIso', 'updatedAtMs'
         ])
         && data.id is string && data.id == annId && data.id.size() > 0 && data.id.size() <= 128
         && data.category in ['REGISTRATION', 'TUITION_PAYMENT', 'CLASS_START', 'GENERAL']
         && data.targetProgram in ['ALL', 'Degree', 'Diploma']
+        && (!('targetAudience' in data) || data.targetAudience == null || data.targetAudience in ['STUDENTS', 'TEACHERS', 'BOTH'])
         && data.academicYear is string && data.academicYear.size() > 0 && data.academicYear.size() <= 16
         && data.semester is string && data.semester.size() > 0 && data.semester.size() <= 8
         && data.title is string && data.title.size() > 0 && data.title.size() <= 200

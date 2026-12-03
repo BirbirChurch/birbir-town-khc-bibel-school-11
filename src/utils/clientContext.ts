@@ -408,12 +408,17 @@ export interface TelegramStudentBotStatus {
   totalUpdatesProcessed?: number;
   lastReplyAt?: string;
   lastReplyOk?: boolean;
+  startedAt?: string;
+  uptimeSeconds?: number;
+  autoRestartCount?: number;
+  watchdogActive?: boolean;
   firestoreStats?: {
     students: number;
     courses: number;
     gradesKeys: number;
     announcements: number;
     feePayments: number;
+    teachers?: number;
     lastLoadedAt?: string;
     lastFirestoreError?: string;
   };
