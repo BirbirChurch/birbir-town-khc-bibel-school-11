@@ -1,4 +1,4 @@
-import { ProgramType, Course } from '../types.ts';
+import type { ProgramType, Course } from '../types.ts';
 
 export interface CurriculumSemester {
   semesterIndex: number; // 1, 2, 3, 4, 5, 6

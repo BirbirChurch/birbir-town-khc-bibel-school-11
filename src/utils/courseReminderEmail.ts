@@ -1,4 +1,4 @@
-import { Course } from '../types.ts';
+import type { Course } from '../types.ts';
 import { getCourseScheduleStatus } from './ethiopianCalendar.ts';
 
 export function buildOneWeekCourseReminderEmail(params: {

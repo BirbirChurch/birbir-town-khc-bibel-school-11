@@ -1,5 +1,5 @@
 import { OFFICIAL_GRADING_SCALE } from '../data/initialData.ts';
-import { AssessmentCriterionItem, Course, CourseAssessmentConfig, GradeBreakdown, GradeDetail, Student } from '../types.ts';
+import type { AssessmentCriterionItem, Course, CourseAssessmentConfig, GradeBreakdown, GradeDetail, Student } from '../types.ts';
 import { stripProgramPrefixFromId } from './studentIdentity.ts';
 
 export const DEFAULT_ASSESSMENT_ITEMS: AssessmentCriterionItem[] = [

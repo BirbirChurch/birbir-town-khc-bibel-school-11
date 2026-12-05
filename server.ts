@@ -1286,14 +1286,22 @@ async function startServer() {
     void startTelegramStudentBot(getStudentBotToken);
     startTeacherReminderScheduler({ sendServerEmail, getEmailProviderConfig });
 
-    // 24/7 supervisor interval: ensure bot remains active & keep local HTTP listener warm
+    // 24/7 supervisor interval: ensure bot remains active & keep HTTP listener warm
     setInterval(() => {
       if (getStudentBotToken()) {
         void ensureTelegramStudentBotRunning(getStudentBotToken).catch(() => null);
       }
-      const keepAliveTarget =
-        (process.env.TELEGRAM_KEEPALIVE_URL || '').trim() || `http://127.0.0.1:${PORT}/api/health`;
-      void fetch(keepAliveTarget, { signal: AbortSignal.timeout(5000) }).catch(() => null);
+      const explicitKeepAlive = (process.env.TELEGRAM_KEEPALIVE_URL || '').trim();
+      const appUrl = (process.env.APP_URL || '').trim().replace(/\/+$/, '');
+      const publicAppKeepAlive =
+        process.env.NODE_ENV === 'production' &&
+        /^https:\/\/[a-z0-9.-]+/i.test(appUrl) &&
+        !appUrl.includes('MY_APP_URL') &&
+        !/^https:\/\/ais-(dev|pre)-/i.test(appUrl)
+          ? `${appUrl}/api/health`
+          : '';
+      const keepAliveTarget = explicitKeepAlive || publicAppKeepAlive || `http://127.0.0.1:${PORT}/api/health`;
+      void fetch(keepAliveTarget, { redirect: 'manual', signal: AbortSignal.timeout(5000) }).catch(() => null);
     }, 4 * 60 * 1000);
   });
 }

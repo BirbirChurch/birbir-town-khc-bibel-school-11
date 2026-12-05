@@ -1,4 +1,4 @@
-import { GradingScaleItem, Student, Course } from '../types.ts';
+import type { GradingScaleItem, Student, Course } from '../types.ts';
 import { sortStudentsByAmharicName } from '../utils/amharicSort.ts';
 import { getInitial2018HistoricalCourses } from './curriculumCourses.ts';
 

@@ -1509,16 +1509,32 @@ export default function App() {
     } catch (_) {}
   }, [autoBlockThreshold]);
 
-  // Pre-warm device/location context & Telegram student bot info on mount
+  // Pre-warm device/location context & keep Telegram bot heartbeat alive while any tab is open
   useEffect(() => {
     resolveClientContext()
       .then((ctx) => {
         clientContextRef.current = ctx;
       })
       .catch(() => {});
-    fetchTelegramStudentBotStatus()
-      .then(setTelegramBotStatus)
-      .catch(() => {});
+
+    const syncBotHeartbeat = () => {
+      fetch('/api/health', { method: 'GET', signal: AbortSignal.timeout(5000) })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data: { telegramBot?: TelegramStudentBotStatus } | null) => {
+          if (data?.telegramBot) {
+            setTelegramBotStatus(data.telegramBot);
+          } else {
+            return fetchTelegramStudentBotStatus().then(setTelegramBotStatus);
+          }
+        })
+        .catch(() => {
+          fetchTelegramStudentBotStatus().then(setTelegramBotStatus).catch(() => {});
+        });
+    };
+
+    syncBotHeartbeat();
+    const heartbeatTimer = window.setInterval(syncBotHeartbeat, 3 * 60 * 1000);
+    return () => window.clearInterval(heartbeatTimer);
   }, []);
 
   useEffect(() => {

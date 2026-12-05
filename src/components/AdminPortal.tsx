@@ -2343,8 +2343,16 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                   {effectiveStudentBotStatus?.firestoreStats && (
                     <p className="text-[10px] font-semibold text-emerald-800">
                       {t(
-                        `📦 የተጫነ መረጃ: ${effectiveStudentBotStatus.firestoreStats.students} ተማሪዎች · ${effectiveStudentBotStatus.firestoreStats.courses} ኮርሶች · ${effectiveStudentBotStatus.firestoreStats.gradesKeys} ውጤቶች | የመልዕክት ፍተሻ: ${effectiveStudentBotStatus.pollCount ?? 0} (${effectiveStudentBotStatus.totalUpdatesProcessed ?? 0} ተስተናግደዋል)`,
-                        `📦 Loaded: ${effectiveStudentBotStatus.firestoreStats.students} students · ${effectiveStudentBotStatus.firestoreStats.courses} courses · ${effectiveStudentBotStatus.firestoreStats.gradesKeys} grade entries | Polls: ${effectiveStudentBotStatus.pollCount ?? 0} (${effectiveStudentBotStatus.totalUpdatesProcessed ?? 0} updates)`
+                        `📦 የተጫነ መረጃ: ${effectiveStudentBotStatus.firestoreStats.students} ተማሪዎች · ${effectiveStudentBotStatus.firestoreStats.courses} ኮርሶች · ${effectiveStudentBotStatus.firestoreStats.gradesKeys} ውጤቶች | የመልዕክት ፍተሻ: ${effectiveStudentBotStatus.pollCount ?? 0} (${effectiveStudentBotStatus.totalUpdatesProcessed ?? 0} ተስተናግደዋል)${effectiveStudentBotStatus.watchdogActive ? ` · 🛡️ 24/7 Watchdog (${Math.floor((effectiveStudentBotStatus.uptimeSeconds || 0) / 60)} ደቂቃ)` : ''}`,
+                        `📦 Loaded: ${effectiveStudentBotStatus.firestoreStats.students} students · ${effectiveStudentBotStatus.firestoreStats.courses} courses · ${effectiveStudentBotStatus.firestoreStats.gradesKeys} grade entries | Polls: ${effectiveStudentBotStatus.pollCount ?? 0} (${effectiveStudentBotStatus.totalUpdatesProcessed ?? 0} updates)${effectiveStudentBotStatus.watchdogActive ? ` · 🛡️ 24/7 Watchdog (${Math.floor((effectiveStudentBotStatus.uptimeSeconds || 0) / 60)}m)` : ''}`
+                      )}
+                    </p>
+                  )}
+                  {effectiveStudentBotStatus?.configured && effectiveStudentBotStatus.mode === 'POLLING' && (
+                    <p className="text-[10px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1">
+                      {t(
+                        'ℹ️ ማሳሰቢያ፡ በAI Studio Preview/Shared ሁኔታ ሁሉም ብራውዘሮች ሲዘጉ Cloud ሰርቨሩ ስለሚተኛ ቦቱ ይቆማል። 24/7 ሙሉ በሙሉ እንዲሰራ በGoogle Cloud Run (Deploy → Allow unauthenticated) ላይ ያውጡት — Webhook በራስ-ሰር ይበራል።',
+                        'ℹ️ Note: In AI Studio Preview/Shared mode, the container sleeps once all browsers close. To keep the bot awake 24/7 even with zero browsers open, publish via Deploy → Cloud Run (Allow unauthenticated) so 24/7 Webhook activates automatically.'
                       )}
                     </p>
                   )}

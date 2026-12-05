@@ -2296,20 +2296,46 @@ export async function startTelegramStudentBot(
       botRuntimeState.lastError = me.description || 'Could not reach Telegram getMe';
     }
 
-    // Only register a webhook when an explicitly verified public webhook URL is opted in;
-    // AI Studio *.run.app preview/shared URLs may sit behind an auth redirect (HTTP 302),
-    // which blocks Telegram webhook POSTs, so long-polling is the reliable default.
+    // Determine whether we can register a 24/7 public Telegram Webhook.
+    // Note: AI Studio preview/shared URLs (ais-dev-* / ais-pre-*) sit behind an HTTP 302 auth proxy,
+    // which blocks Telegram webhook POSTs, so we probe /api/health with redirect:'manual' first.
+    const rawWebhookToggle = String(process.env.TELEGRAM_ENABLE_WEBHOOK || '').trim().toLowerCase();
+    const webhookExplicitlyDisabled = rawWebhookToggle === 'false';
+    const webhookExplicitlyEnabled = rawWebhookToggle === 'true';
     const explicitWebhookBase = String(process.env.TELEGRAM_WEBHOOK_BASE_URL || '').trim();
-    const webhookOptIn = String(process.env.TELEGRAM_ENABLE_WEBHOOK || '').trim().toLowerCase() === 'true';
-    const hasExplicitWebhookUrl =
-      !options?.forcePolling &&
-      process.env.NODE_ENV === 'production' &&
-      webhookOptIn &&
-      /^https:\/\/[a-z0-9.-]+/i.test(explicitWebhookBase) &&
-      !explicitWebhookBase.includes('MY_APP_URL');
+    const runtimeAppUrl = String(process.env.APP_URL || '').trim();
+    const candidateBase = (explicitWebhookBase || (process.env.NODE_ENV === 'production' ? runtimeAppUrl : '')).replace(/\/+$/, '');
 
-    if (hasExplicitWebhookUrl) {
-      const webhookUrl = `${explicitWebhookBase.replace(/\/+$/, '')}/api/telegram/webhook`;
+    const isValidPublicHttpsBase =
+      /^https:\/\/[a-z0-9.-]+/i.test(candidateBase) &&
+      !candidateBase.includes('MY_APP_URL') &&
+      !/^https:\/\/(localhost|127\.0\.0\.1)/i.test(candidateBase) &&
+      !/^https:\/\/ais-(dev|pre)-/i.test(candidateBase);
+
+    let canRegisterWebhook = false;
+    if (!options?.forcePolling && !webhookExplicitlyDisabled && isValidPublicHttpsBase) {
+      if (process.env.NODE_ENV === 'production' || webhookExplicitlyEnabled) {
+        try {
+          const probeResp = await fetch(`${candidateBase}/api/health`, {
+            method: 'GET',
+            redirect: 'manual',
+            signal: AbortSignal.timeout(5_000)
+          });
+          const ct = String(probeResp.headers.get('content-type') || '').toLowerCase();
+          if (probeResp.status === 200 && ct.includes('application/json')) {
+            const probeJson = (await probeResp.json().catch(() => null)) as { ok?: boolean } | null;
+            if (probeJson?.ok === true) {
+              canRegisterWebhook = true;
+            }
+          }
+        } catch {
+          canRegisterWebhook = false;
+        }
+      }
+    }
+
+    if (canRegisterWebhook) {
+      const webhookUrl = `${candidateBase}/api/telegram/webhook`;
       const secretToken = getTelegramWebhookSecretToken(botToken);
       const setRes = await callTelegramApi(botToken, 'setWebhook', {
         url: webhookUrl,
@@ -2323,7 +2349,7 @@ export async function startTelegramStudentBot(
         botRuntimeState.mode = 'WEBHOOK';
         botRuntimeState.running = true;
         botRuntimeState.lastError = undefined;
-        console.log(`[Telegram Student Bot] 24/7 Webhook active for @${botRuntimeState.botUsername || 'bot'}`);
+        console.log(`[Telegram Student Bot] 24/7 Webhook active at ${webhookUrl} for @${botRuntimeState.botUsername || 'bot'}`);
         return;
       }
       botRuntimeState.lastError = setRes.description || 'Webhook registration failed; falling back to polling';
