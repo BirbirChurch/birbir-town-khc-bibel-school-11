@@ -36,6 +36,7 @@ import {
   buildDualCalendarSnapshot,
   getCourseScheduleStatus
 } from '../src/utils/ethiopianCalendar.ts';
+import { getVerseOfTheDay } from '../src/data/dailyVerses.ts';
 
 const PRELOADED_STUDENTS_BY_UID = new Map<string, Student>(PRELOADED_STUDENTS.map((s) => [s.uid, s]));
 
@@ -1357,12 +1358,37 @@ export function buildAnnouncementsMessage(
   };
 }
 
+function getEthiopiaLocalDateForVerse(now: Date = new Date()): Date {
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'Africa/Addis_Ababa',
+      year: 'numeric',
+      month: 'numeric',
+      day: 'numeric'
+    }).formatToParts(now);
+    const y = Number(parts.find((p) => p.type === 'year')?.value || now.getFullYear());
+    const m = Number(parts.find((p) => p.type === 'month')?.value || now.getMonth() + 1);
+    const d = Number(parts.find((p) => p.type === 'day')?.value || now.getDate());
+    return new Date(y, m - 1, d);
+  } catch {
+    return now;
+  }
+}
+
 function buildWelcomeMessage(): { htmlText: string; keyboard: TelegramInlineButton[][] } {
-  const clock = buildDualCalendarSnapshot(new Date(), 'Africa/Addis_Ababa');
+  const now = new Date();
+  const clock = buildDualCalendarSnapshot(now, 'Africa/Addis_Ababa');
+  const dailyVerse = getVerseOfTheDay(getEthiopiaLocalDateForVerse(now));
   return {
     htmlText: [
-      `🏫 <b>እንኳን ወደ ብርብር ከተማ ቃለ ሕይወት መጽሐፍ ቅዱስ ትምህርት ቤት የቴሌግራም ቦት በደህና መጡ!</b>`,
+      `🏫 <b>ብርብር ከተማ ቃለ ሕይወት መጽሐፍ ቅዱስ ትምህርት ቤት</b>`,
+      `<i>Birbir City Kale Heywet Bible Training School</i>`,
+      `🙌 <b>እንኳን በደህና መጣችሁ!</b>`,
       `🗓 <i>${escapeHtml(clock.ethiopian.dateFormattedAm)} | ${escapeHtml(clock.gregorian.dateFormattedEn)}</i>`,
+      ``,
+      `📖 <b>የዕለቱ ጥቅስ (${escapeHtml(dailyVerse.theme)})፦</b>`,
+      `«${escapeHtml(dailyVerse.text)}»`,
+      `— <i>${escapeHtml(dailyVerse.reference)}</i>`,
       ``,
       `📊 <b>ተማሪዎች ውጤትዎን ለማየት፦</b>`,
       `1️⃣ መጀመሪያ የተማሪ መለያ ቁጥርዎን (<b>Student ID</b>) ይጻፉ (ምሳሌ፦ <code>dep201801</code>፣ <code>dep201901</code> ወይም <code>deg201901</code>)።`,
@@ -1656,16 +1682,18 @@ export async function handleTelegramUpdate(botToken: string, update: TelegramUpd
   }
 
   const lower = rawText.toLowerCase();
+  const normalizedGreeting = lower.replace(/[!.,?]+$/g, '').trim();
   const commandToken = lower.split(/\s+/)[0].replace(/@[a-z0-9_]+$/i, '');
 
   if (
     commandToken === '/start' ||
     commandToken === '/help' ||
-    lower === 'help' ||
-    lower === 'እገዛ' ||
-    lower === 'hi' ||
-    lower === 'hello' ||
-    lower === 'ሰላም'
+    normalizedGreeting === 'help' ||
+    normalizedGreeting === 'እገዛ' ||
+    normalizedGreeting === 'hi' ||
+    normalizedGreeting === 'hello' ||
+    normalizedGreeting === 'hey' ||
+    normalizedGreeting === 'ሰላም'
   ) {
     pendingIdVerifications.delete(chatId);
     const welcome = buildWelcomeMessage();
