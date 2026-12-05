@@ -1265,7 +1265,6 @@ export function buildTeacherAnnouncementsMessage(
 
   if (active.length === 0) {
     lines.push(`በአሁኑ ጊዜ ለመምህራን የተለጠፈ አዲስ ማስታወቂያ የለም።`);
-    lines.push(`የተመደቡልዎትን ኮርሶችና የትምህርት ሰዓት ለማየት ስምዎን (ለምሳሌ <code>ሰሎሞን</code> ወይም <code>Solomon</code>) ይጻፉ።`);
   } else {
     active.forEach((ann, idx) => {
       const catLabel = categoryLabels[ann.category] || '📢 ማሳወቂያ';
@@ -1328,7 +1327,6 @@ export function buildAnnouncementsMessage(
 
   if (active.length === 0) {
     lines.push(`በአሁኑ ጊዜ የተለጠፈ አዲስ ማሳወቂያ የለም።`);
-    lines.push(`ውጤትዎን ለማየት የተማሪ መለያ ቁጥርዎን (ለምሳሌ <code>dep201801</code> ወይም <code>deg201901</code>) ይጻፉ።`);
   } else {
     active.forEach((ann, idx) => {
       const catLabel = categoryLabels[ann.category] || '📢 ማሳወቂያ';
@@ -1388,17 +1386,7 @@ function buildWelcomeMessage(): { htmlText: string; keyboard: TelegramInlineButt
       ``,
       `📖 <b>የዕለቱ ጥቅስ (${escapeHtml(dailyVerse.theme)})፦</b>`,
       `«${escapeHtml(dailyVerse.text)}»`,
-      `— <i>${escapeHtml(dailyVerse.reference)}</i>`,
-      ``,
-      `📊 <b>ተማሪዎች ውጤትዎን ለማየት፦</b>`,
-      `1️⃣ መጀመሪያ የተማሪ መለያ ቁጥርዎን (<b>Student ID</b>) ይጻፉ (ምሳሌ፦ <code>dep201801</code>፣ <code>dep201901</code> ወይም <code>deg201901</code>)።`,
-      `2️⃣ ቦቱ የመጀመሪያ ስምዎን ሲጠይቅዎት በ<b>አማርኛ</b> ወይም በ<b>እንግሊዝኛ</b> ይጻፉ።`,
-      ``,
-      `👨‍🏫 <b>መምህራን የትምህርት ምደባ፣ ቀንና ሰዓት ለማየት፦</b>`,
-      `• ስምዎን በአማርኛ ወይም በእንግሊዝኛ ይጻፉ (ምሳሌ፦ <code>ሰሎሞን</code>፣ <code>Solomon Sorsa</code> ወይም <code>/teacher መስፍን</code>)።`,
-      `• የመምህራንን ማስታወቂያ ለማየት /teacher_notices ይጻፉ ወይም ከታች ያለውን ቁልፍ ይጫኑ።`,
-      ``,
-      `📢 የተማሪዎች የምዝገባ፣ የክፍያ እና ትምህርት የሚጀመርበትን ቀን ለማየት /notices ይጻፉ።`
+      `— <i>${escapeHtml(dailyVerse.reference)}</i>`
     ].join('\n'),
     keyboard: [
       [{ text: '📢 የተማሪ ማሳወቂያዎች (Notices)', callback_data: 'sn:ALL' }],
@@ -1653,7 +1641,7 @@ export async function handleTelegramUpdate(botToken: string, update: TelegramUpd
         await sendTelegramReply(
           botToken,
           chatId,
-          '⚠️ የተማሪ መረጃ አልተገኘም። እባክዎ የተማሪ መለያ ቁጥርዎን እንደገና ይጻፉ (ምሳሌ: <code>dep201801</code> ወይም <code>deg201901</code>)።'
+          '⚠️ የተማሪ መረጃ አልተገኘም።'
         );
         return;
       }
@@ -1706,10 +1694,7 @@ export async function handleTelegramUpdate(botToken: string, update: TelegramUpd
     await sendTelegramReply(
       botToken,
       chatId,
-      [
-        `✅ ሂደቱ ተሰርዟል።`,
-        `ተማሪ ከሆኑ መለያ ቁጥርዎን (ምሳሌ፦ <code>dep201801</code> ወይም <code>deg201901</code>)፣ መምህር ከሆኑ ስምዎን (ምሳሌ፦ <code>ሰሎሞን</code> ወይም <code>Solomon</code>) ይጻፉ።`
-      ].join('\n'),
+      `✅ ሂደቱ ተሰርዟል።`,
       [
         [{ text: '📢 የተማሪ ማሳወቂያዎች', callback_data: 'sn:ALL' }],
         [{ text: '👨‍🏫 የመምህራን ማስታወቂያዎች', callback_data: 'tn:TEACHERS' }]
@@ -1778,10 +1763,7 @@ export async function handleTelegramUpdate(botToken: string, update: TelegramUpd
     await sendTelegramReply(
       botToken,
       chatId,
-      [
-        `❌ በዚህ ስም (<code>${escapeHtml(rawText.slice(0, 40))}</code>) የተመዘገበ መምህር አልተገኘም።`,
-        `እባክዎ የመምህሩን ስም በአማርኛ ወይም በእንግሊዝኛ ይጻፉ (ለምሳሌ፦ <code>ሰሎሞን</code> ወይም <code>Solomon</code>)።`
-      ].join('\n'),
+      `❌ በዚህ ስም (<code>${escapeHtml(rawText.slice(0, 40))}</code>) የተመዘገበ መምህር አልተገኘም።`,
       [[{ text: '👨‍🏫 የመምህራን ማስታወቂያዎች', callback_data: 'tn:TEACHERS' }]]
     );
     return;
@@ -1822,15 +1804,7 @@ export async function handleTelegramUpdate(botToken: string, update: TelegramUpd
       await sendTelegramReply(
         botToken,
         chatId,
-        [
-          `❌ በዚህ መለያ ቁጥር ወይም ስም (<code>${escapeHtml(rawText.slice(0, 40))}</code>) የተመዘገበ ተማሪ ወይም መምህር አልተገኘም።`,
-          ``,
-          `🎓 <b>ተማሪ ከሆኑ</b> ትክክለኛውን መለያ ቁጥር ያስገቡ፦`,
-          `• ዲፕሎማ (Diploma): <code>dep201801</code> ወይም <code>dep201901</code>`,
-          `• ዲግሪ (Degree): <code>deg201901</code>`,
-          ``,
-          `👨‍🏫 <b>መምህር ከሆኑ</b> ስምዎን በአማርኛ ወይም በእንግሊዝኛ ይጻፉ (ምሳሌ፦ <code>ሰሎሞን</code> ወይም <code>Solomon</code>)።`
-        ].join('\n'),
+        `❌ በዚህ መረጃ (<code>${escapeHtml(rawText.slice(0, 40))}</code>) የተመዘገበ መረጃ አልተገኘም።`,
         [
           [{ text: '📢 የተማሪ ማሳወቂያዎች', callback_data: 'sn:ALL' }],
           [{ text: '👨‍🏫 የመምህራን ማስታወቂያዎች', callback_data: 'tn:TEACHERS' }]
@@ -1855,7 +1829,7 @@ export async function handleTelegramUpdate(botToken: string, update: TelegramUpd
         `🔐 <b>ለደህንነት ማረጋገጫ (Identity Verification)</b>`,
         `🆔 መለያ ቁጥር: <code>${escapeHtml(displayId)}</code>`,
         ``,
-        `እባክዎ የመጀመሪያ ስምዎን በ<b>አማርኛ</b> ወይም በ<b>እንግሊዝኛ</b> ይጻፉ (ምሳሌ፦ <i>አስራት</i> ወይም <i>Asrat</i>)።`,
+        `እባክዎ የመጀመሪያ ስምዎን በ<b>አማርኛ</b> ወይም በ<b>እንግሊዝኛ</b> ይጻፉ።`,
         ``,
         `<i>ለመሰረዝ /cancel ይጻፉ።</i>`
       ].join('\n')
@@ -1888,8 +1862,7 @@ export async function handleTelegramUpdate(botToken: string, update: TelegramUpd
       chatId,
       [
         `🔐 <b>ተጨማሪ ማረጋገጫ (Full Name Confirmation)</b>`,
-        `እባክዎ ሙሉ ስምዎን (የመጀመሪያ ስም እና የአባት ስም) በ<b>አማርኛ</b> ወይም በ<b>እንግሊዝኛ</b> ይጻፉ።`,
-        `<i>ለምሳሌ፦ አስራት ባባሞ ወይም Asrat Babamo</i>`
+        `እባክዎ ሙሉ ስምዎን (የመጀመሪያ ስም እና የአባት ስም) በ<b>አማርኛ</b> ወይም በ<b>እንግሊዝኛ</b> ይጻፉ።`
       ].join('\n')
     );
     return;
@@ -1901,10 +1874,7 @@ export async function handleTelegramUpdate(botToken: string, update: TelegramUpd
     await sendTelegramReply(
       botToken,
       chatId,
-      [
-        `⚠️ ተደጋጋሚ የተሳሳተ ስም ስላስገቡ ሂደቱ ተሰርዟል።`,
-        `እባክዎ እንደገና ለመጀመር የተማሪ መለያ ቁጥርዎን ይጻፉ (ምሳሌ፦ <code>dep201801</code> ወይም <code>deg201901</code>)።`
-      ].join('\n')
+      `⚠️ ተደጋጋሚ የተሳሳተ ስም ስላስገቡ ሂደቱ ተሰርዟል።`
     );
     return;
   }
@@ -2038,9 +2008,7 @@ export async function diagnoseAndTestTelegramStudentBot(
       `🤖 <b>Bot:</b> @${escapeHtml(statusNow.botUsername || 'bot')} (${escapeHtml(statusNow.mode)} · 24/7 Watchdog Active)`,
       `📚 <b>Firestore Data:</b> ${stats?.students ?? snapshot.students.length} ተማሪዎች · ${stats?.courses ?? snapshot.courses.length} ኮርሶች · ${stats?.teachers ?? snapshot.teachers.length} መምህራን · ${stats?.gradesKeys ?? Object.keys(snapshot.grades).length} ውጤቶች`,
       `📢 <b>Notices &amp; Fees:</b> ${stats?.announcements ?? snapshot.announcements.length} ማሳወቂያዎች · ${stats?.feePayments ?? snapshot.feePayments.length} ክፍያዎች`,
-      `📬 <b>Pending Telegram Updates:</b> ${pendingUpdateCount}`,
-      ``,
-      `ተማሪዎች መለያ ቁጥራቸውን (<code>dep201801</code> / <code>deg201901</code>)፣ መምህራን ደግሞ ስማቸውን በአማርኛ ወይም በእንግሊዝኛ በመጻፍ ቀጥታ አገልግሎት ማግኘት ይችላሉ።`
+      `📬 <b>Pending Telegram Updates:</b> ${pendingUpdateCount}`
     ].join('\n');
     const sendRes = await callTelegramApi(botToken, 'sendMessage', {
       chat_id: Number(adminChatId.trim()),

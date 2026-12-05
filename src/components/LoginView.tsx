@@ -476,8 +476,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
                     {t('በቴሌግራም ውጤት ማየት ይቻላል፦ ', 'Telegram Grade Lookup: ')}
                   </span>
                   {t(
-                    `በ@${telegramBotStatus.botUsername} ላይ መለያ ቁጥርዎን (ምሳሌ፡ dep201801 ወይም deg201901) ይላኩ፤ ከዚያም የመጀመሪያ ስምዎን ያረጋግጡ።`,
-                    `Send your Student ID (e.g., dep201801 or deg201901) to @${telegramBotStatus.botUsername} and confirm your first name.`
+                    `በ@${telegramBotStatus.botUsername} ላይ መለያ ቁጥርዎን ይላኩ፤ ከዚያም የመጀመሪያ ስምዎን ያረጋግጡ።`,
+                    `Send your Student ID to @${telegramBotStatus.botUsername} and confirm your first name.`
                   )}
                 </p>
               </div>
