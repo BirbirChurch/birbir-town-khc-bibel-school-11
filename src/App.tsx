@@ -35,7 +35,7 @@ import {
 } from './data/initialData.ts';
 import { sortStudentsByAmharicName } from './utils/amharicSort.ts';
 import { normalizeStudentIdentityRecord } from './utils/studentIdentity.ts';
-import { ActiveSessionRecord, Course, CurrentUser, FailedLoginAlert, FailedLoginReason, BlockedBrowserRecord, FinancialLedgerEntry, GradeBreakdown, OfficialSignaturesConfig, SchoolAnnouncement, SemesterReleaseConfig, Student, StudentFeePayment, StudentStudyMode, SystemNotification, TeacherProfile, UserRole } from './types.ts';
+import { ActiveSessionRecord, Course, CourseExam, CourseExamAnswerKey, CurrentUser, ExamSubmission, FailedLoginAlert, FailedLoginReason, BlockedBrowserRecord, FinancialLedgerEntry, GradeBreakdown, OfficialSignaturesConfig, SchoolAnnouncement, SemesterReleaseConfig, Student, StudentFeePayment, StudentStudyMode, SystemNotification, TeacherProfile, UserRole } from './types.ts';
 import { useLanguage, formatRole, formatCourseTitle, formatProgram } from './utils/i18n.tsx';
 import { Ban, Globe } from 'lucide-react';
 import { auth } from './firebase.ts';
@@ -106,6 +106,8 @@ import {
   upsertSchoolAnnouncementToFirestore,
   deleteSchoolAnnouncementFromFirestore,
   subscribeToSchoolAnnouncements,
+  subscribeToCourseExams,
+  subscribeToExamSubmissions,
   FirebaseConnectionReport
 } from './services/firebaseSync.ts';
 
@@ -561,6 +563,25 @@ export default function App() {
   const [announcements, setAnnouncements] = useState<SchoolAnnouncement[]>(() => {
     try {
       const stored = localStorage.getItem('bk_school_announcements');
+      return stored ? JSON.parse(stored) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  // Online Course Exams & Auto-Graded Submissions (Answer keys remain isolated in memory for instructors only)
+  const [courseExams, setCourseExams] = useState<CourseExam[]>(() => {
+    try {
+      const stored = localStorage.getItem('bk_course_exams');
+      return stored ? JSON.parse(stored) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [courseExamKeys, setCourseExamKeys] = useState<Record<string, CourseExamAnswerKey>>({});
+  const [examSubmissions, setExamSubmissions] = useState<ExamSubmission[]>(() => {
+    try {
+      const stored = localStorage.getItem('bk_exam_submissions');
       return stored ? JSON.parse(stored) : [];
     } catch {
       return [];
@@ -1976,10 +1997,53 @@ export default function App() {
       );
     }
 
+    // Subscribe to Online Course Exams & Submissions for all logged-in roles
+    unsubs.push(
+      subscribeToCourseExams((remoteExams) => {
+        setCourseExams(remoteExams);
+        try {
+          localStorage.setItem('bk_course_exams', JSON.stringify(remoteExams));
+        } catch (_) {}
+      })
+    );
+
+    if (
+      currentUser.role === 'ADMIN' ||
+      currentUser.role === 'DEAN' ||
+      currentUser.role === 'REGISTRAR' ||
+      currentUser.role === 'TEACHER'
+    ) {
+      unsubs.push(
+        subscribeToExamSubmissions({
+          onSubmissionsChange: (remoteSubs) => {
+            setExamSubmissions(remoteSubs);
+            try {
+              localStorage.setItem('bk_exam_submissions', JSON.stringify(remoteSubs));
+            } catch (_) {}
+          }
+        })
+      );
+    } else if (currentUser.role === 'STUDENT') {
+      setCourseExamKeys({});
+      if (currentUser.uid) {
+        unsubs.push(
+          subscribeToExamSubmissions({
+            studentUid: currentUser.uid,
+            onSubmissionsChange: (remoteSubs) => {
+              setExamSubmissions(remoteSubs);
+              try {
+                localStorage.setItem('bk_exam_submissions', JSON.stringify(remoteSubs));
+              } catch (_) {}
+            }
+          })
+        );
+      }
+    }
+
     return () => {
       unsubs.forEach((fn) => fn());
     };
-  }, [currentUser?.role]);
+  }, [currentUser?.role, currentUser?.uid]);
 
   const handleFailedLoginAttempt = React.useCallback(
     (attempt: {
@@ -2539,6 +2603,86 @@ export default function App() {
       );
     }
   };
+
+  // Online Exam state handlers
+  const handleExamSaved = React.useCallback((exam: CourseExam, answerKey: CourseExamAnswerKey) => {
+    setCourseExams((prev) => {
+      const idx = prev.findIndex((item) => item.id === exam.id);
+      const next = idx >= 0 ? prev.map((item, i) => (i === idx ? exam : item)) : [exam, ...prev];
+      try {
+        localStorage.setItem('bk_course_exams', JSON.stringify(next));
+      } catch (_) {}
+      return next;
+    });
+    setCourseExamKeys((prev) => ({ ...prev, [exam.id]: answerKey }));
+  }, []);
+
+  const handleExamDeleted = React.useCallback((examId: string) => {
+    setCourseExams((prev) => {
+      const next = prev.filter((item) => item.id !== examId);
+      try {
+        localStorage.setItem('bk_course_exams', JSON.stringify(next));
+      } catch (_) {}
+      return next;
+    });
+    setCourseExamKeys((prev) => {
+      const copy = { ...prev };
+      delete copy[examId];
+      return copy;
+    });
+    setExamSubmissions((prev) => {
+      const next = prev.filter((sub) => sub.examId !== examId);
+      try {
+        localStorage.setItem('bk_exam_submissions', JSON.stringify(next));
+      } catch (_) {}
+      return next;
+    });
+  }, []);
+
+  const handleExamKeysLoaded = React.useCallback((loaded: Record<string, CourseExamAnswerKey>) => {
+    setCourseExamKeys((prev) => ({ ...prev, ...loaded }));
+  }, []);
+
+  const handleExamSubmissionUpserted = React.useCallback((sub: ExamSubmission) => {
+    setExamSubmissions((prev) => {
+      const idx = prev.findIndex((item) => item.id === sub.id);
+      const next = idx >= 0 ? prev.map((item, i) => (i === idx ? sub : item)) : [sub, ...prev];
+      try {
+        localStorage.setItem('bk_exam_submissions', JSON.stringify(next));
+      } catch (_) {}
+      return next;
+    });
+  }, []);
+
+  const handleExamSubmissionDeleted = React.useCallback((subId: string) => {
+    setExamSubmissions((prev) => {
+      const next = prev.filter((item) => item.id !== subId);
+      try {
+        localStorage.setItem('bk_exam_submissions', JSON.stringify(next));
+      } catch (_) {}
+      return next;
+    });
+  }, []);
+
+  const handleStudentExamSubmissionComplete = React.useCallback(
+    (sub: ExamSubmission, gradeKeys: string[], updatedBreakdown: GradeBreakdown) => {
+      handleExamSubmissionUpserted(sub);
+      if (gradeKeys.length > 0) {
+        lastLocalGradesPushAtRef.current = Date.now();
+        setGrades((prev) => {
+          const next = { ...prev };
+          for (const gk of gradeKeys) {
+            next[gk] = updatedBreakdown;
+          }
+          try {
+            localStorage.setItem('bk_grades', JSON.stringify(next));
+          } catch (_) {}
+          return next;
+        });
+      }
+    },
+    [handleExamSubmissionUpserted]
+  );
 
   // Delete teacher
   const handleDeleteTeacher = (teacherName: string) => {
@@ -3476,6 +3620,14 @@ export default function App() {
                 churchLogo={churchLogo}
                 officialConfig={officialConfig}
                 announcements={announcements}
+                courseExams={courseExams}
+                examKeysByExamId={courseExamKeys}
+                examSubmissions={examSubmissions}
+                onExamSaved={handleExamSaved}
+                onExamDeleted={handleExamDeleted}
+                onExamKeysLoaded={handleExamKeysLoaded}
+                onExamSubmissionUpserted={handleExamSubmissionUpserted}
+                onExamSubmissionDeleted={handleExamSubmissionDeleted}
               />
             )}
 
@@ -3507,6 +3659,10 @@ export default function App() {
                 feePayments={feePayments}
                 announcements={announcements}
                 telegramBotStatus={telegramBotStatus}
+                courseExams={courseExams}
+                examSubmissions={examSubmissions}
+                onExamSubmissionComplete={handleStudentExamSubmissionComplete}
+                showNotify={showNotification}
                 onOpenTranscript={(year, sem) => {
                   setTranscriptYear(year || '');
                   setTranscriptSemester(sem || '');

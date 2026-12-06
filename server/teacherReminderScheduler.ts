@@ -1,14 +1,8 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import type { Course, TeacherProfile } from '../src/types.ts';
 import { getCourseScheduleStatus } from '../src/utils/ethiopianCalendar.ts';
 import { buildOneWeekCourseReminderEmail } from '../src/utils/courseReminderEmail.ts';
-
-interface FirebaseAppletConfig {
-  projectId: string;
-  apiKey: string;
-  firestoreDatabaseId?: string;
-}
+import { readServerFirebaseConfig } from './firebaseConfig.ts';
+import type { FirebaseAppletConfig } from './firebaseConfig.ts';
 
 export interface SendServerEmailFn {
   (params: {
@@ -54,34 +48,13 @@ export interface TeacherReminderRunSummary {
   lastError?: string;
 }
 
-let cachedFirebaseConfig: FirebaseAppletConfig | null | undefined;
 const sentReceiptsMemory = new Map<string, string>();
 let lastReminderSummary: TeacherReminderRunSummary | null = null;
 let reminderIntervalHandle: ReturnType<typeof setInterval> | null = null;
 let reminderCheckInFlight: Promise<TeacherReminderRunSummary> | null = null;
 
 function readFirebaseConfig(): FirebaseAppletConfig | null {
-  if (cachedFirebaseConfig !== undefined) return cachedFirebaseConfig;
-  try {
-    const cfgPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
-    if (!fs.existsSync(cfgPath)) {
-      cachedFirebaseConfig = null;
-      return null;
-    }
-    const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as Partial<FirebaseAppletConfig>;
-    if (parsed.projectId && parsed.apiKey) {
-      cachedFirebaseConfig = {
-        projectId: parsed.projectId,
-        apiKey: parsed.apiKey,
-        firestoreDatabaseId: parsed.firestoreDatabaseId || '(default)'
-      };
-      return cachedFirebaseConfig;
-    }
-  } catch {
-    // non-fatal
-  }
-  cachedFirebaseConfig = null;
-  return null;
+  return readServerFirebaseConfig();
 }
 
 function escapeHtml(raw: unknown): string {

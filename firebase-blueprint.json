@@ -255,6 +255,83 @@
         "updatedAtMs": { "type": "number", "description": "Last update epoch milliseconds" }
       },
       "required": ["id", "category", "targetProgram", "academicYear", "semester", "title", "message", "pinned", "active", "publishedBy", "publishedByRole", "createdAtIso", "createdAtMs", "updatedAtIso", "updatedAtMs"]
+    },
+    "CourseExam": {
+      "title": "CourseExam",
+      "description": "Online course exam published by an instructor without exposing answer keys",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Unique exam ID", "maxLength": 128 },
+        "courseId": { "type": "string", "description": "Course ID", "maxLength": 128 },
+        "courseName": { "type": "string", "description": "Course title", "maxLength": 200 },
+        "program": { "type": "string", "description": "Academic program", "enum": ["Degree", "Diploma"] },
+        "academicYear": { "type": "string", "description": "Ethiopian academic year", "maxLength": 16 },
+        "semester": { "type": "string", "description": "Academic semester", "maxLength": 8 },
+        "teacherName": { "type": "string", "description": "Course instructor name", "maxLength": 160 },
+        "title": { "type": "string", "description": "Exam title", "maxLength": 200 },
+        "instructions": { "type": "string", "description": "Optional exam instructions", "maxLength": 2000 },
+        "targetAudienceMode": { "type": "string", "description": "Target student scope", "enum": ["ALL", "SELECTED", "SINGLE"] },
+        "targetStudentUids": { "type": "array", "description": "Specific target student UIDs when mode is SELECTED or SINGLE" },
+        "targetCriterionId": { "type": "string", "description": "Target assessment criterion ID in gradebook", "maxLength": 64 },
+        "targetCriterionLabel": { "type": "string", "description": "Target criterion display label", "maxLength": 120 },
+        "targetCriterionMax": { "type": "number", "description": "Max percentage weight in gradebook" },
+        "timeLimitMinutes": { "type": "number", "description": "Duration limit in minutes (0 = untimed)" },
+        "published": { "type": "boolean", "description": "Visible to enrolled students" },
+        "showScoreAfterSubmit": { "type": "boolean", "description": "Show score and corrections to students after submission" },
+        "allowRetake": { "type": "boolean", "description": "Allow multiple exam attempts" },
+        "totalPoints": { "type": "number", "description": "Total raw exam points" },
+        "questions": { "type": "array", "description": "Exam questions without answer keys" },
+        "createdAtIso": { "type": "string", "maxLength": 64 },
+        "createdAtMs": { "type": "number" },
+        "updatedAtIso": { "type": "string", "maxLength": 64 },
+        "updatedAtMs": { "type": "number" }
+      },
+      "required": ["id", "courseId", "courseName", "program", "academicYear", "semester", "teacherName", "title", "targetCriterionId", "targetCriterionLabel", "targetCriterionMax", "timeLimitMinutes", "published", "showScoreAfterSubmit", "allowRetake", "totalPoints", "questions", "createdAtIso", "createdAtMs", "updatedAtIso", "updatedAtMs"]
+    },
+    "CourseExamAnswerKey": {
+      "title": "CourseExamAnswerKey",
+      "description": "Isolated instructor answer keys for automated grading",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "examId": { "type": "string", "maxLength": 128 },
+        "courseId": { "type": "string", "maxLength": 128 },
+        "teacherName": { "type": "string", "maxLength": 160 },
+        "answers": { "type": "object", "description": "Map of questionId to answer key" },
+        "updatedAtIso": { "type": "string", "maxLength": 64 },
+        "updatedAtMs": { "type": "number" }
+      },
+      "required": ["id", "examId", "courseId", "teacherName", "answers", "updatedAtIso", "updatedAtMs"]
+    },
+    "ExamSubmission": {
+      "title": "ExamSubmission",
+      "description": "Student exam attempt graded automatically against the instructor answer key",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "examId": { "type": "string", "maxLength": 128 },
+        "courseId": { "type": "string", "maxLength": 128 },
+        "courseName": { "type": "string", "maxLength": 200 },
+        "academicYear": { "type": "string", "maxLength": 16 },
+        "semester": { "type": "string", "maxLength": 8 },
+        "studentUid": { "type": "string", "maxLength": 128 },
+        "studentId": { "type": "string", "maxLength": 64 },
+        "studentName": { "type": "string", "maxLength": 160 },
+        "program": { "type": "string", "enum": ["Degree", "Diploma"] },
+        "targetCriterionId": { "type": "string", "maxLength": 64 },
+        "targetCriterionLabel": { "type": "string", "maxLength": 120 },
+        "targetCriterionMax": { "type": "number" },
+        "earnedPoints": { "type": "number" },
+        "totalPoints": { "type": "number" },
+        "percentage": { "type": "number" },
+        "scaledScore": { "type": "number" },
+        "answers": { "type": "object" },
+        "gradedItems": { "type": "array" },
+        "durationSeconds": { "type": "number" },
+        "submittedAtIso": { "type": "string", "maxLength": 64 },
+        "submittedAtMs": { "type": "number" }
+      },
+      "required": ["id", "examId", "courseId", "courseName", "academicYear", "semester", "studentUid", "studentId", "studentName", "program", "targetCriterionId", "targetCriterionLabel", "targetCriterionMax", "earnedPoints", "totalPoints", "percentage", "scaledScore", "answers", "gradedItems", "submittedAtIso", "submittedAtMs"]
     }
   },
   "firestore": {
@@ -321,6 +398,18 @@
     "/school_announcements/{announcementId}": {
       "schema": "SchoolAnnouncement",
       "description": "Official student notices for registration period, tuition payment dates, class start dates, and general notices"
+    },
+    "/course_exams/{examId}": {
+      "schema": "CourseExam",
+      "description": "Course exams accessible to students (without answer keys)"
+    },
+    "/course_exam_keys/{examId}": {
+      "schema": "CourseExamAnswerKey",
+      "description": "Instructor answer keys kept isolated from student exam queries"
+    },
+    "/exam_submissions/{submissionId}": {
+      "schema": "ExamSubmission",
+      "description": "Automatically graded student exam submissions"
     }
   }
 }

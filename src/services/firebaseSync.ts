@@ -7,6 +7,7 @@ import {
   deleteDoc,
   collection,
   query,
+  where,
   orderBy,
   limit,
   writeBatch,
@@ -14,7 +15,7 @@ import {
   Unsubscribe
 } from 'firebase/firestore';
 import { db, firebaseConfig, auth } from '../firebase.ts';
-import { ActiveSessionRecord, BlockedBrowserRecord, Course, FailedLoginAlert, FinancialLedgerEntry, getDefaultSemesterFee, GradeBreakdown, OfficialSignaturesConfig, SchoolAnnouncement, SemesterReleaseConfig, Student, StudentFeePayment, TeacherDocument, TeacherProfile } from '../types.ts';
+import { ActiveSessionRecord, BlockedBrowserRecord, Course, CourseExam, CourseExamAnswerKey, ExamQuestionPublic, ExamSubmission, FailedLoginAlert, FinancialLedgerEntry, getDefaultSemesterFee, GradeBreakdown, OfficialSignaturesConfig, SchoolAnnouncement, SemesterReleaseConfig, Student, StudentFeePayment, TeacherDocument, TeacherProfile } from '../types.ts';
 
 // Startup Firestore connectivity probe
 async function testConnection() {
@@ -1560,8 +1561,245 @@ export function subscribeToSchoolAnnouncements(
   }
 }
 
+function sanitizeCourseExamPayload(exam: CourseExam): CourseExam {
+  const safeId = String(exam.id || `exam_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`)
+    .replace(/[^a-zA-Z0-9_\-]/g, '_')
+    .slice(0, 128);
+  const now = Date.now();
+  const createdMs = Number.isFinite(exam.createdAtMs) && exam.createdAtMs > 0 ? exam.createdAtMs : now;
 
+  const cleanQuestions: ExamQuestionPublic[] = (Array.isArray(exam.questions) ? exam.questions : [])
+    .slice(0, 100)
+    .map((q, idx) => {
+      const qType =
+        q.type === 'MCQ' || q.type === 'TRUE_FALSE' || q.type === 'SHORT_ANSWER' ? q.type : 'MCQ';
+      const pts = Number.isFinite(Number(q.points)) && Number(q.points) > 0 ? Math.min(1000, Number(q.points)) : 1;
+      const outQ: ExamQuestionPublic = {
+        id: String(q.id || `q_${idx + 1}`).replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 64),
+        type: qType,
+        prompt: String(q.prompt || `ጥያቄ ${idx + 1}`).trim().slice(0, 2000) || `ጥያቄ ${idx + 1}`,
+        points: pts
+      };
+      if (qType === 'MCQ' && Array.isArray(q.options)) {
+        outQ.options = q.options.slice(0, 6).map((opt) => String(opt || '').trim().slice(0, 400));
+      }
+      return outQ;
+    });
 
+  const computedTotal = cleanQuestions.reduce((acc, q) => acc + q.points, 0);
 
+  const out: CourseExam = {
+    id: safeId,
+    courseId: String(exam.courseId || '').trim().slice(0, 128),
+    courseName: String(exam.courseName || 'Course').trim().slice(0, 200) || 'Course',
+    program: exam.program === 'Degree' ? 'Degree' : 'Diploma',
+    academicYear: String(exam.academicYear || '2019').slice(0, 16),
+    semester: String(exam.semester || '1').slice(0, 8),
+    teacherName: String(exam.teacherName || 'Instructor').trim().slice(0, 160) || 'Instructor',
+    title: String(exam.title || 'ፈተና').trim().slice(0, 200) || 'ፈተና',
+    targetCriterionId: String(exam.targetCriterionId || 'mid').trim().slice(0, 64) || 'mid',
+    targetCriterionLabel: String(exam.targetCriterionLabel || 'ሚድ').trim().slice(0, 120) || 'ሚድ',
+    targetCriterionMax: Math.min(100, Math.max(1, Number(exam.targetCriterionMax) || 30)),
+    timeLimitMinutes: Math.min(360, Math.max(0, Math.round(Number(exam.timeLimitMinutes) || 0))),
+    published: Boolean(exam.published),
+    showScoreAfterSubmit: exam.showScoreAfterSubmit !== false,
+    allowRetake: Boolean(exam.allowRetake),
+    totalPoints: Math.round(computedTotal * 100) / 100,
+    questions: cleanQuestions,
+    createdAtIso: String(exam.createdAtIso || new Date(createdMs).toISOString()).slice(0, 64),
+    createdAtMs: createdMs,
+    updatedAtIso: String(exam.updatedAtIso || new Date(now).toISOString()).slice(0, 64),
+    updatedAtMs: Number.isFinite(exam.updatedAtMs) && exam.updatedAtMs > 0 ? exam.updatedAtMs : now
+  };
 
+  if (exam.instructions && String(exam.instructions).trim()) {
+    out.instructions = String(exam.instructions).trim().slice(0, 2000);
+  }
 
+  return out;
+}
+
+function sanitizeCourseExamKeyPayload(
+  exam: CourseExam,
+  answerKey: CourseExamAnswerKey
+): CourseExamAnswerKey {
+  const now = Date.now();
+  const cleanAnswers: Record<string, any> = {};
+  for (const q of exam.questions) {
+    const rawEntry = answerKey.answers?.[q.id] || {};
+    const entry: Record<string, any> = {};
+    if (q.type === 'MCQ') {
+      const optCount = q.options?.length || 4;
+      const idx = Number(rawEntry.correctOptionIndex);
+      entry.correctOptionIndex = Number.isInteger(idx) && idx >= 0 && idx < optCount ? idx : 0;
+    } else if (q.type === 'TRUE_FALSE') {
+      entry.correctBoolean = rawEntry.correctBoolean === false ? false : true;
+    } else if (q.type === 'SHORT_ANSWER') {
+      entry.acceptedAnswers = Array.isArray(rawEntry.acceptedAnswers)
+        ? rawEntry.acceptedAnswers.map((a: string) => String(a || '').trim().slice(0, 300)).filter(Boolean).slice(0, 20)
+        : [];
+    }
+    if (rawEntry.explanation && String(rawEntry.explanation).trim()) {
+      entry.explanation = String(rawEntry.explanation).trim().slice(0, 600);
+    }
+    cleanAnswers[q.id] = entry;
+  }
+
+  return {
+    id: exam.id,
+    examId: exam.id,
+    courseId: exam.courseId,
+    teacherName: exam.teacherName,
+    answers: cleanAnswers,
+    updatedAtIso: new Date(now).toISOString(),
+    updatedAtMs: now
+  };
+}
+
+export async function upsertCourseExamToFirestore(
+  exam: CourseExam,
+  answerKey: CourseExamAnswerKey
+): Promise<{ success: boolean; exam: CourseExam; answerKey: CourseExamAnswerKey; error?: string }> {
+  const cleanExam = sanitizeCourseExamPayload(exam);
+  const cleanKey = sanitizeCourseExamKeyPayload(cleanExam, answerKey);
+  try {
+    await Promise.all([
+      setDoc(doc(db, 'course_exams', cleanExam.id), sanitizeForFirestore(cleanExam)),
+      setDoc(doc(db, 'course_exam_keys', cleanExam.id), sanitizeForFirestore(cleanKey))
+    ]);
+    return { success: true, exam: cleanExam, answerKey: cleanKey };
+  } catch (e: any) {
+    handleFirestoreError(e, OperationType.WRITE, `course_exams/${cleanExam.id}`);
+    return { success: false, exam: cleanExam, answerKey: cleanKey, error: e?.message || String(e) };
+  }
+}
+
+export async function deleteCourseExamFromFirestore(examId: string): Promise<{ success: boolean; error?: string }> {
+  const safeId = examId.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 128);
+  try {
+    await Promise.allSettled([
+      deleteDoc(doc(db, 'course_exams', safeId)),
+      deleteDoc(doc(db, 'course_exam_keys', safeId))
+    ]);
+    return { success: true };
+  } catch (e: any) {
+    handleFirestoreError(e, OperationType.DELETE, `course_exams/${safeId}`);
+    return { success: false, error: e?.message || String(e) };
+  }
+}
+
+export function subscribeToCourseExams(
+  onExamsChange: (exams: CourseExam[]) => void
+): () => void {
+  const path = 'course_exams';
+  try {
+    const q = query(collection(db, path), orderBy('updatedAtMs', 'desc'), limit(200));
+    return onSnapshot(
+      q,
+      (snapshot) => {
+        const list: CourseExam[] = [];
+        snapshot.forEach((docSnap) => {
+          const data = docSnap.data() as CourseExam;
+          if (data && data.id && data.courseId) {
+            list.push(data);
+          }
+        });
+        onExamsChange(list);
+      },
+      (err) => {
+        handleFirestoreError(err, OperationType.LIST, path);
+      }
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+    return () => {};
+  }
+}
+
+export async function fetchCourseExamKeysByIds(
+  examIds: string[]
+): Promise<Record<string, CourseExamAnswerKey>> {
+  const unique = Array.from(new Set(examIds.map((id) => id.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 128)).filter(Boolean))).slice(0, 100);
+  if (unique.length === 0) return {};
+
+  const out: Record<string, CourseExamAnswerKey> = {};
+  await Promise.all(
+    unique.map(async (id) => {
+      try {
+        const snap = await getDoc(doc(db, 'course_exam_keys', id));
+        if (snap.exists()) {
+          const data = snap.data() as CourseExamAnswerKey;
+          if (data && data.examId) {
+            out[data.examId] = data;
+          }
+        }
+      } catch (e) {
+        handleFirestoreError(e, OperationType.GET, `course_exam_keys/${id}`);
+      }
+    })
+  );
+  return out;
+}
+
+export function subscribeToExamSubmissions(options: {
+  studentUid?: string;
+  onSubmissionsChange: (submissions: ExamSubmission[]) => void;
+}): () => void {
+  const path = 'exam_submissions';
+  try {
+    const q = options.studentUid
+      ? query(collection(db, path), where('studentUid', '==', options.studentUid), limit(200))
+      : query(collection(db, path), orderBy('submittedAtMs', 'desc'), limit(400));
+
+    return onSnapshot(
+      q,
+      (snapshot) => {
+        const list: ExamSubmission[] = [];
+        snapshot.forEach((docSnap) => {
+          const data = docSnap.data() as ExamSubmission;
+          if (data && data.id && data.examId && data.studentUid) {
+            list.push(data);
+          }
+        });
+        list.sort((a, b) => (b.submittedAtMs || 0) - (a.submittedAtMs || 0));
+        options.onSubmissionsChange(list);
+      },
+      (err) => {
+        handleFirestoreError(err, OperationType.LIST, path);
+      }
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+    return () => {};
+  }
+}
+
+export async function upsertExamSubmissionToFirestore(
+  submission: ExamSubmission
+): Promise<{ success: boolean; error?: string }> {
+  const safeId = String(submission.id || `${submission.examId}__${submission.studentUid}`)
+    .replace(/[^a-zA-Z0-9_\-]/g, '_')
+    .slice(0, 128);
+  const path = `exam_submissions/${safeId}`;
+  try {
+    await setDoc(doc(db, 'exam_submissions', safeId), sanitizeForFirestore({ ...submission, id: safeId }));
+    return { success: true };
+  } catch (e: any) {
+    handleFirestoreError(e, OperationType.WRITE, path);
+    return { success: false, error: e?.message || String(e) };
+  }
+}
+
+export async function deleteExamSubmissionFromFirestore(
+  submissionId: string
+): Promise<{ success: boolean; error?: string }> {
+  const safeId = submissionId.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 128);
+  const path = `exam_submissions/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'exam_submissions', safeId));
+    return { success: true };
+  } catch (e: any) {
+    handleFirestoreError(e, OperationType.DELETE, path);
+    return { success: false, error: e?.message || String(e) };
+  }
+}

@@ -328,17 +328,184 @@ service cloud.firestore {
       allow delete: if isValidId(announcementId);
     }
 
+    function isValidCourseExam(data, examId) {
+      return data is map
+        && data.keys().hasAll([
+          'id', 'courseId', 'courseName', 'program', 'academicYear', 'semester',
+          'teacherName', 'title', 'targetCriterionId', 'targetCriterionLabel', 'targetCriterionMax',
+          'timeLimitMinutes', 'published', 'showScoreAfterSubmit', 'allowRetake',
+          'totalPoints', 'questions', 'createdAtIso', 'createdAtMs', 'updatedAtIso', 'updatedAtMs'
+        ])
+        && data.keys().hasOnly([
+          'id', 'courseId', 'courseName', 'program', 'academicYear', 'semester',
+          'teacherName', 'title', 'instructions', 'targetAudienceMode', 'targetStudentUids',
+          'targetCriterionId', 'targetCriterionLabel', 'targetCriterionMax',
+          'timeLimitMinutes', 'published', 'showScoreAfterSubmit', 'allowRetake',
+          'totalPoints', 'questions', 'createdAtIso', 'createdAtMs', 'updatedAtIso', 'updatedAtMs'
+        ])
+        && data.id is string && data.id == examId && data.id.size() > 0 && data.id.size() <= 128
+        && data.courseId is string && data.courseId.size() > 0 && data.courseId.size() <= 128
+        && data.courseName is string && data.courseName.size() > 0 && data.courseName.size() <= 200
+        && data.program in ['Degree', 'Diploma']
+        && data.academicYear is string && data.academicYear.size() > 0 && data.academicYear.size() <= 16
+        && data.semester is string && data.semester.size() > 0 && data.semester.size() <= 8
+        && data.teacherName is string && data.teacherName.size() > 0 && data.teacherName.size() <= 160
+        && data.title is string && data.title.size() > 0 && data.title.size() <= 200
+        && (!('instructions' in data) || data.instructions == null || (data.instructions is string && data.instructions.size() <= 2000))
+        && (!('targetAudienceMode' in data) || data.targetAudienceMode in ['ALL', 'SELECTED', 'SINGLE'])
+        && (!('targetStudentUids' in data) || (
+          data.targetStudentUids is list
+          && data.targetStudentUids.size() <= 500
+          && (data.targetStudentUids.size() == 0 || (data.targetStudentUids[0] is string && data.targetStudentUids[0].size() <= 128))
+        ))
+        && data.targetCriterionId is string && data.targetCriterionId.size() > 0 && data.targetCriterionId.size() <= 64
+        && data.targetCriterionLabel is string && data.targetCriterionLabel.size() > 0 && data.targetCriterionLabel.size() <= 120
+        && data.targetCriterionMax is number && data.targetCriterionMax > 0 && data.targetCriterionMax <= 100
+        && data.timeLimitMinutes is number && data.timeLimitMinutes >= 0 && data.timeLimitMinutes <= 360
+        && data.published is bool
+        && data.showScoreAfterSubmit is bool
+        && data.allowRetake is bool
+        && data.totalPoints is number && data.totalPoints >= 0 && data.totalPoints <= 10000
+        && data.questions is list && data.questions.size() <= 100
+        && (
+          data.questions.size() == 0
+          || (
+            data.questions[0] is map
+            && data.questions[0].keys().hasAll(['id', 'type', 'prompt', 'points'])
+            && data.questions[0].id is string && data.questions[0].id.size() <= 64
+            && data.questions[0].type in ['MCQ', 'TRUE_FALSE', 'MATCHING', 'SHORT_ANSWER']
+            && data.questions[0].prompt is string && data.questions[0].prompt.size() > 0 && data.questions[0].prompt.size() <= 2000
+            && data.questions[0].points is number && data.questions[0].points > 0 && data.questions[0].points <= 1000
+          )
+        )
+        && data.createdAtIso is string && data.createdAtIso.size() <= 64
+        && data.createdAtMs is number && data.createdAtMs > 0
+        && data.updatedAtIso is string && data.updatedAtIso.size() <= 64
+        && data.updatedAtMs is number && data.updatedAtMs > 0;
+    }
+
+    function isValidCourseExamKey(data, examId) {
+      return data is map
+        && data.keys().hasAll(['id', 'examId', 'courseId', 'teacherName', 'answers', 'updatedAtIso', 'updatedAtMs'])
+        && data.keys().hasOnly(['id', 'examId', 'courseId', 'teacherName', 'answers', 'updatedAtIso', 'updatedAtMs'])
+        && data.id is string && data.id == examId && data.id.size() > 0 && data.id.size() <= 128
+        && data.examId is string && data.examId == examId && data.examId.size() > 0 && data.examId.size() <= 128
+        && data.courseId is string && data.courseId.size() > 0 && data.courseId.size() <= 128
+        && data.teacherName is string && data.teacherName.size() > 0 && data.teacherName.size() <= 160
+        && data.answers is map && data.answers.size() <= 100
+        && data.updatedAtIso is string && data.updatedAtIso.size() <= 64
+        && data.updatedAtMs is number && data.updatedAtMs > 0;
+    }
+
+    function isValidExamSubmission(data, submissionId) {
+      return data is map
+        && data.keys().hasAll([
+          'id', 'examId', 'courseId', 'courseName', 'academicYear', 'semester',
+          'studentUid', 'studentId', 'studentName', 'program',
+          'targetCriterionId', 'targetCriterionLabel', 'targetCriterionMax',
+          'earnedPoints', 'totalPoints', 'percentage', 'scaledScore',
+          'answers', 'gradedItems', 'submittedAtIso', 'submittedAtMs'
+        ])
+        && data.keys().hasOnly([
+          'id', 'examId', 'courseId', 'courseName', 'academicYear', 'semester',
+          'studentUid', 'studentId', 'studentName', 'program',
+          'targetCriterionId', 'targetCriterionLabel', 'targetCriterionMax',
+          'earnedPoints', 'totalPoints', 'percentage', 'scaledScore',
+          'answers', 'gradedItems', 'durationSeconds', 'submittedAtIso', 'submittedAtMs'
+        ])
+        && data.id is string && data.id == submissionId && data.id.size() > 0 && data.id.size() <= 128
+        && data.examId is string && data.examId.size() > 0 && data.examId.size() <= 128
+        && data.courseId is string && data.courseId.size() > 0 && data.courseId.size() <= 128
+        && data.courseName is string && data.courseName.size() > 0 && data.courseName.size() <= 200
+        && data.academicYear is string && data.academicYear.size() > 0 && data.academicYear.size() <= 16
+        && data.semester is string && data.semester.size() > 0 && data.semester.size() <= 8
+        && data.studentUid is string && data.studentUid.size() > 0 && data.studentUid.size() <= 128
+        && data.studentId is string && data.studentId.size() > 0 && data.studentId.size() <= 64
+        && data.studentName is string && data.studentName.size() > 0 && data.studentName.size() <= 160
+        && data.program in ['Degree', 'Diploma']
+        && data.targetCriterionId is string && data.targetCriterionId.size() > 0 && data.targetCriterionId.size() <= 64
+        && data.targetCriterionLabel is string && data.targetCriterionLabel.size() > 0 && data.targetCriterionLabel.size() <= 120
+        && data.targetCriterionMax is number && data.targetCriterionMax > 0 && data.targetCriterionMax <= 100
+        && data.earnedPoints is number && data.earnedPoints >= 0 && data.earnedPoints <= 10000
+        && data.totalPoints is number && data.totalPoints >= 0 && data.totalPoints <= 10000
+        && data.percentage is number && data.percentage >= 0 && data.percentage <= 100
+        && data.scaledScore is number && data.scaledScore >= 0 && data.scaledScore <= 100
+        && data.answers is map && data.answers.size() <= 100
+        && data.gradedItems is list && data.gradedItems.size() <= 100
+        && (!('durationSeconds' in data) || data.durationSeconds == null || (data.durationSeconds is number && data.durationSeconds >= 0 && data.durationSeconds <= 86400))
+        && data.submittedAtIso is string && data.submittedAtIso.size() <= 64
+        && data.submittedAtMs is number && data.submittedAtMs > 0;
+    }
+
+    // Online course exams (questions & config only — zero answer keys inside)
+    match /course_exams/{examId} {
+      allow list: if true;
+      allow get: if isValidId(examId);
+      allow create: if isValidId(examId)
+        && isValidCourseExam(incoming(), examId);
+      allow update: if isValidId(examId)
+        && isValidCourseExam(incoming(), examId)
+        && incoming().id == existing().id
+        && incoming().courseId == existing().courseId
+        && incoming().createdAtMs == existing().createdAtMs
+        && incoming().createdAtIso == existing().createdAtIso;
+      allow delete: if isValidId(examId);
+    }
+
+    // Isolated answer keys for course exams (list blocked to prevent bulk scraping)
+    match /course_exam_keys/{examId} {
+      allow list: if false;
+      allow get: if isValidId(examId);
+      allow create: if isValidId(examId)
+        && isValidCourseExamKey(incoming(), examId);
+      allow update: if isValidId(examId)
+        && isValidCourseExamKey(incoming(), examId)
+        && incoming().id == existing().id
+        && incoming().examId == existing().examId
+        && incoming().courseId == existing().courseId;
+      allow delete: if isValidId(examId);
+    }
+
+    // Graded student exam submissions
+    match /exam_submissions/{submissionId} {
+      allow list: if true;
+      allow get: if isValidId(submissionId);
+      allow create: if isValidId(submissionId)
+        && isValidExamSubmission(incoming(), submissionId);
+      allow update: if isValidId(submissionId)
+        && isValidExamSubmission(incoming(), submissionId)
+        && incoming().id == existing().id
+        && incoming().examId == existing().examId
+        && incoming().studentUid == existing().studentUid;
+      allow delete: if isValidId(submissionId);
+    }
+
     // System collections used by Birbir Town Bible School portal
     match /system_state/{document} {
-      allow read, write: if true;
+      allow list: if false;
+      allow get: if document in [
+        'meta', 'grades', 'students', 'courses', 'passwords',
+        'photos', 'official_signatures', 'connection_ping', 'branding'
+      ];
+      allow create, update: if document in [
+        'meta', 'grades', 'students', 'courses', 'passwords',
+        'photos', 'official_signatures', 'connection_ping', 'branding'
+      ] && incoming() is map;
+      allow delete: if false;
     }
 
     match /_system_settings/{document} {
-      allow read, write: if true;
+      allow list: if false;
+      allow get: if document in ['branding', 'teacher_course_reminders'];
+      allow create, update: if document in ['branding', 'teacher_course_reminders']
+        && incoming() is map;
+      allow delete: if false;
     }
 
     match /test/{document} {
-      allow read, write: if true;
+      allow list: if false;
+      allow get: if document == 'connection';
+      allow write: if false;
     }
   }
 }

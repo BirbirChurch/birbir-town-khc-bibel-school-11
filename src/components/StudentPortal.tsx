@@ -27,9 +27,25 @@ import {
   ChevronDown,
   ChevronUp,
   Send,
-  ExternalLink
+  ExternalLink,
+  ClipboardCheck,
+  PlayCircle,
+  RotateCcw
 } from 'lucide-react';
-import { AnnouncementCategory, Course, getDefaultSemesterFee, GradeBreakdown, OfficialSignaturesConfig, SchoolAnnouncement, SemesterReleaseConfig, Student, StudentFeePayment } from '../types.ts';
+import {
+  AnnouncementCategory,
+  Course,
+  CourseExam,
+  ExamSubmission,
+  getDefaultSemesterFee,
+  GradeBreakdown,
+  OfficialSignaturesConfig,
+  SchoolAnnouncement,
+  SemesterReleaseConfig,
+  Student,
+  StudentFeePayment
+} from '../types.ts';
+import { StudentExamRunnerModal } from './StudentExamRunnerModal.tsx';
 import { TelegramStudentBotStatus } from '../utils/clientContext.ts';
 import { makeStudentFeePaymentId } from '../services/firebaseSync.ts';
 import {
@@ -42,6 +58,7 @@ import {
   normalizeCourseAliasId,
   resolveGradeBreakdown
 } from '../utils/gradeCalculations.ts';
+import { isStudentTargetedByExam } from '../utils/examGrading.ts';
 import { GraduationTranscriptModal } from './GraduationTranscriptModal.tsx';
 import { DIPLOMA_CURRICULUM, getCurriculumForStudent, loadHistorical2018Courses, getDeletedCourseIdsSet } from '../data/curriculumCourses.ts';
 import { OFFICIAL_GRADING_SCALE } from '../data/initialData.ts';
@@ -82,6 +99,14 @@ interface StudentPortalProps {
   announcements?: SchoolAnnouncement[];
   telegramBotStatus?: TelegramStudentBotStatus;
   onOpenTranscript: (year?: string, sem?: string) => void;
+  courseExams?: CourseExam[];
+  examSubmissions?: ExamSubmission[];
+  onExamSubmissionComplete?: (
+    submission: ExamSubmission,
+    gradeKeys: string[],
+    updatedBreakdown: GradeBreakdown
+  ) => void;
+  showNotify?: (msg: string, type?: 'success' | 'error' | 'warning' | 'info') => void;
 }
 
 export const StudentPortal: React.FC<StudentPortalProps> = ({
@@ -107,7 +132,11 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   feePayments = [],
   announcements = [],
   telegramBotStatus,
-  onOpenTranscript
+  onOpenTranscript,
+  courseExams = [],
+  examSubmissions = [],
+  onExamSubmissionComplete,
+  showNotify
 }) => {
   const { lang, t } = useLanguage();
   const [showGraduationTranscript, setShowGraduationTranscript] = useState(false);
@@ -115,6 +144,10 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   const [adminSearchTerm, setAdminSearchTerm] = useState('');
   const [showAdminDirectory, setShowAdminDirectory] = useState(false);
   const [showAllNotices, setShowAllNotices] = useState(true);
+  const [activeExamModal, setActiveExamModal] = useState<{
+    exam: CourseExam;
+    mode: 'TAKE' | 'REVIEW';
+  } | null>(null);
 
   const visibleAnnouncements = useMemo(() => {
     return announcements
@@ -130,10 +163,48 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
       });
   }, [announcements, student.program]);
 
-  // Close graduation transcript preview when switching students
+  // Close graduation transcript preview & exam modal when switching students
   useEffect(() => {
     setShowGraduationTranscript(false);
+    setActiveExamModal(null);
   }, [student.uid]);
+
+  const availableStudentExams = useMemo(() => {
+    if (student.graduationStatus === 'DROPPED_OUT' || student.studyMode === 'SELECTIVE') {
+      return [];
+    }
+    return courseExams
+      .filter((ex) => {
+        if (!ex.published) return false;
+        const courseObj =
+          courses.find((c) => c.id === ex.courseId) ||
+          ({
+            id: ex.courseId,
+            name: ex.courseName,
+            program: ex.program,
+            teacher: ex.teacherName,
+            schedule: '',
+            credits: 2,
+            academicYear: ex.academicYear,
+            semester: ex.semester
+          } as Course);
+        return isStudentEnrolledInCourse(student, courseObj) && isStudentTargetedByExam(student, ex);
+      })
+      .sort((a, b) => (b.updatedAtMs || b.createdAtMs || 0) - (a.updatedAtMs || a.createdAtMs || 0));
+  }, [courseExams, courses, student]);
+
+  const submissionByExamId = useMemo(() => {
+    const map: Record<string, ExamSubmission> = {};
+    examSubmissions.forEach((sub) => {
+      if (sub.studentUid === student.uid || (student.id && sub.studentId === student.id)) {
+        const prev = map[sub.examId];
+        if (!prev || (sub.submittedAtMs || 0) >= (prev.submittedAtMs || 0)) {
+          map[sub.examId] = sub;
+        }
+      }
+    });
+    return map;
+  }, [examSubmissions, student.uid, student.id]);
 
   const adminCounts = useMemo(() => {
     const list = (allStudents || []).filter(
@@ -1144,6 +1215,137 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
         </div>
       )}
 
+      {/* Online Course Exams (Always accessible when published, even if final semester grades are held) */}
+      {availableStudentExams.length > 0 && (
+        <div className="bg-white rounded-3xl border border-violet-200/90 shadow-sm overflow-hidden">
+          <div className="px-4 py-3 bg-gradient-to-r from-violet-50 via-white to-emerald-50/70 border-b border-violet-200/70 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="p-2 rounded-xl bg-violet-700 text-white shrink-0 shadow-2xs">
+                <ClipboardCheck className="w-4 h-4 text-amber-300" />
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-xs sm:text-sm font-black text-slate-900 flex items-center gap-2">
+                  <span className="truncate">
+                    {t('የመስመር ላይ ፈተናዎች (Online Course Exams)', 'Online Course Exams')}
+                  </span>
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-violet-700 text-white shrink-0">
+                    {availableStudentExams.length}
+                  </span>
+                </h3>
+                <p className="text-[11px] text-slate-600 truncate">
+                  {t(
+                    'መምህራን የለቀቁትን ፈተና እዚህ ይውሰዱ፤ መልስዎ ከተላከ በኋላ በራስ-ሰር ታርሞ ውጤትዎ ይሞላል።',
+                    'Take published course exams here. Your answers are auto-graded against the key and recorded immediately.'
+                  )}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="p-3.5 sm:p-4 grid grid-cols-1 md:grid-cols-2 gap-3">
+            {availableStudentExams.map((ex) => {
+              const existingSub = submissionByExamId[ex.id];
+              const canTake = !existingSub || ex.allowRetake;
+
+              return (
+                <div
+                  key={ex.id}
+                  className={`rounded-2xl border p-4 flex flex-col justify-between gap-3 transition-all ${
+                    existingSub
+                      ? 'bg-emerald-50/50 border-emerald-200'
+                      : 'bg-violet-50/40 border-violet-200 hover:border-violet-400'
+                  }`}
+                >
+                  <div className="space-y-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-white border border-violet-200 text-violet-900">
+                        {formatCourseTitle(ex.courseName, lang)}
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-950 border border-amber-200">
+                        {ex.targetCriterionLabel} ({ex.targetCriterionMax}%)
+                      </span>
+                    </div>
+
+                    <h4 className="text-sm font-black text-slate-900 leading-snug">{ex.title}</h4>
+
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-600">
+                      <span>
+                        {t('መምህር:', 'Instructor:')} <strong>{formatTeacherDisplay(ex.teacherName, lang)}</strong>
+                      </span>
+                      <span className="font-mono">
+                        {ex.questions.length} {t('ጥያቄዎች', 'Questions')} · {ex.totalPoints} {t('ነጥብ', 'Pts')}
+                      </span>
+                      <span className="inline-flex items-center gap-1 font-mono text-slate-700">
+                        <Clock className="w-3 h-3 text-violet-600" />
+                        {ex.timeLimitMinutes > 0
+                          ? t(`${ex.timeLimitMinutes} ደቂቃ`, `${ex.timeLimitMinutes} min`)
+                          : t('ያለ ሰዓት ገደብ', 'No limit')}
+                      </span>
+                    </div>
+
+                    {existingSub && (
+                      <div className="pt-1 flex flex-wrap items-center gap-2 text-[11px]">
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-700 text-white font-bold">
+                          <CheckCircle2 className="w-3 h-3" />
+                          <span>{t('ተፈትነዋል', 'Submitted')}</span>
+                        </span>
+                        {ex.showScoreAfterSubmit ? (
+                          <span className="font-mono font-black text-emerald-900 bg-white border border-emerald-200 px-2 py-0.5 rounded-full">
+                            {existingSub.earnedPoints}/{existingSub.totalPoints} ({existingSub.percentage}%) →{' '}
+                            {existingSub.scaledScore}/{existingSub.targetCriterionMax}
+                          </span>
+                        ) : (
+                          <span className="text-slate-600 font-medium">
+                            {t('ውጤት በመምህሩ/በአድሚን ይታያል', 'Recorded for instructor grading')}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-200/70">
+                    {canTake && (
+                      <button
+                        type="button"
+                        onClick={() => setActiveExamModal({ exam: ex, mode: 'TAKE' })}
+                        className="min-h-[38px] flex-1 bg-violet-700 hover:bg-violet-800 text-white text-xs font-bold px-3.5 py-2 rounded-xl flex items-center justify-center gap-1.5 cursor-pointer shadow-xs"
+                      >
+                        {existingSub ? (
+                          <>
+                            <RotateCcw className="w-3.5 h-3.5 text-amber-300" />
+                            <span>{t('እንደገና ተፈተን (Retake)', 'Retake Exam')}</span>
+                          </>
+                        ) : (
+                          <>
+                            <PlayCircle className="w-4 h-4 text-amber-300" />
+                            <span>{t('ፈተናውን ጀምር (Start Exam)', 'Start Exam')}</span>
+                          </>
+                        )}
+                      </button>
+                    )}
+
+                    {existingSub && (
+                      <button
+                        type="button"
+                        onClick={() => setActiveExamModal({ exam: ex, mode: 'REVIEW' })}
+                        className="min-h-[38px] bg-white hover:bg-emerald-50 text-emerald-900 border border-emerald-300 text-xs font-bold px-3.5 py-2 rounded-xl flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <Eye className="w-3.5 h-3.5 text-emerald-700" />
+                        <span>
+                          {ex.showScoreAfterSubmit
+                            ? t('ውጤትና እርማት እይ', 'Review Corrections')
+                            : t('የተላከ ሁኔታ እይ', 'View Status')}
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {/* Admin Status Banner when a student's release is currently held from the student's own account */}
       {isAdminViewer && (!isStudentReleased || !isCurrentTabReleased || !isPdfPrintAllowed) && (
         <div className="bg-indigo-50 border border-indigo-200 text-indigo-950 px-4 py-3 rounded-2xl text-xs flex items-start gap-2.5 shadow-2xs">
@@ -1571,6 +1773,22 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
           allowPdfPrint={canPrintPdf}
           isStudentViewer={!isAdminViewer}
           onClose={() => setShowGraduationTranscript(false)}
+        />
+      )}
+
+      {/* Online Exam Runner / Corrections Modal */}
+      {activeExamModal && (
+        <StudentExamRunnerModal
+          exam={activeExamModal.exam}
+          student={student}
+          existingSubmission={submissionByExamId[activeExamModal.exam.id]}
+          initialMode={activeExamModal.mode}
+          isAdminPreview={isAdminViewer}
+          onSubmissionComplete={(sub, gradeKeys, updatedBreakdown) => {
+            onExamSubmissionComplete?.(sub, gradeKeys, updatedBreakdown);
+          }}
+          showNotify={(msg, type) => showNotify?.(msg, type)}
+          onClose={() => setActiveExamModal(null)}
         />
       )}
     </div>

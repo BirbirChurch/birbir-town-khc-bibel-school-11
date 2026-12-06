@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
-import fs from 'node:fs';
-import path from 'node:path';
+import { readServerFirebaseConfig } from './firebaseConfig.ts';
+import type { FirebaseAppletConfig } from './firebaseConfig.ts';
 import type {
   AnnouncementCategory,
   Course,
@@ -41,12 +41,6 @@ import {
 import { getVerseOfTheDay } from '../src/data/dailyVerses.ts';
 
 const PRELOADED_STUDENTS_BY_UID = new Map<string, Student>(PRELOADED_STUDENTS.map((s) => [s.uid, s]));
-
-interface FirebaseAppletConfig {
-  projectId: string;
-  apiKey: string;
-  firestoreDatabaseId?: string;
-}
 
 interface BotMetaState {
   systemLocked: boolean;
@@ -138,7 +132,6 @@ interface TelegramUpdate {
   };
 }
 
-let cachedFirebaseConfig: FirebaseAppletConfig | null | undefined;
 let cachedSnapshot: SystemDataSnapshot | null = null;
 const SNAPSHOT_TTL_MS = 5_000;
 
@@ -271,31 +264,6 @@ function escapeHtml(raw: unknown): string {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
-}
-
-function readFirebaseConfig(): FirebaseAppletConfig | null {
-  if (cachedFirebaseConfig !== undefined) return cachedFirebaseConfig;
-  try {
-    const cfgPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
-    if (!fs.existsSync(cfgPath)) {
-      cachedFirebaseConfig = null;
-      return null;
-    }
-    const raw = fs.readFileSync(cfgPath, 'utf8');
-    const parsed = JSON.parse(raw) as Partial<FirebaseAppletConfig>;
-    if (parsed.projectId && parsed.apiKey) {
-      cachedFirebaseConfig = {
-        projectId: parsed.projectId,
-        apiKey: parsed.apiKey,
-        firestoreDatabaseId: parsed.firestoreDatabaseId || '(default)'
-      };
-      return cachedFirebaseConfig;
-    }
-  } catch {
-    // Non-fatal fallback to preloaded data
-  }
-  cachedFirebaseConfig = null;
-  return null;
 }
 
 function decodeFirestoreValue(val: unknown): unknown {
@@ -471,7 +439,7 @@ async function loadSystemDataSnapshot(forceRefresh = false): Promise<SystemDataS
     currentSemester: '1'
   };
 
-  const cfg = readFirebaseConfig();
+  const cfg = readServerFirebaseConfig();
   if (!cfg) {
     const fallbackCourses = prev?.courses || mergeCoursesWithPreloaded();
     const fallbackProfiles = prev?.teacherProfiles || [];
@@ -1934,6 +1902,14 @@ export function getTelegramWebhookSecretToken(botToken: string): string {
 
 export async function handleTelegramUpdate(botToken: string, update: TelegramUpdate): Promise<void> {
   if (!update || typeof update !== 'object') return;
+  botRuntimeState.configured = true;
+  botRuntimeState.totalUpdatesProcessed = (botRuntimeState.totalUpdatesProcessed || 0) + 1;
+  botRuntimeState.lastUpdateAt = new Date().toISOString();
+  if (isServerlessRuntime()) {
+    botRuntimeState.running = true;
+    botRuntimeState.mode = 'WEBHOOK';
+    botRuntimeState.watchdogActive = false;
+  }
 
   // Handle inline keyboard button taps
   if (update.callback_query) {
@@ -2531,6 +2507,7 @@ let pollingTimer: ReturnType<typeof setTimeout> | null = null;
 let watchdogTimer: ReturnType<typeof setInterval> | null = null;
 let activeBotTokenGetter: (() => string) | null = null;
 let startInFlightPromise: Promise<void> | null = null;
+let webhookEnsurePromise: Promise<TelegramWebhookSetupResult> | null = null;
 let activeLoopId = 0;
 let currentOffset = 0;
 let isShuttingDown = false;
@@ -2540,15 +2517,249 @@ let lastPollAttemptAtMs = 0;
 let lastWebhookHealthCheckAtMs = 0;
 let consecutivePollFailures = 0;
 
+export interface TelegramWebhookSetupResult {
+  configured: boolean;
+  webhookRegistered: boolean;
+  webhookUrl?: string;
+  botUsername?: string;
+  botLink?: string;
+  pendingUpdateCount?: number;
+  lastError?: string;
+  skippedReason?: string;
+}
+
+export function isServerlessRuntime(): boolean {
+  return Boolean(
+    process.env.VERCEL ||
+      process.env.VERCEL_ENV ||
+      process.env.AWS_LAMBDA_FUNCTION_NAME ||
+      process.env.NETLIFY
+  );
+}
+
+function normalizeCandidateHttpsBase(raw: string | undefined): string {
+  const trimmed = String(raw || '').trim().replace(/\/+$/, '');
+  if (!trimmed) return '';
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  return `https://${trimmed}`;
+}
+
+export function isValidPublicHttpsWebhookBase(candidateBase: string): boolean {
+  return (
+    /^https:\/\/[a-z0-9.-]+(?::\d+)?$/i.test(candidateBase) &&
+    !candidateBase.includes('MY_APP_URL') &&
+    !/^https:\/\/(localhost|127\.0\.0\.1)(?::\d+)?$/i.test(candidateBase) &&
+    !/^https:\/\/ais-(dev|pre)-/i.test(candidateBase)
+  );
+}
+
+export function resolveWebhookBaseUrl(): string {
+  const candidates = [
+    normalizeCandidateHttpsBase(process.env.TELEGRAM_WEBHOOK_BASE_URL),
+    normalizeCandidateHttpsBase(process.env.VERCEL_PROJECT_PRODUCTION_URL),
+    normalizeCandidateHttpsBase(process.env.VERCEL_URL),
+    process.env.NODE_ENV === 'production' || isServerlessRuntime()
+      ? normalizeCandidateHttpsBase(process.env.APP_URL)
+      : ''
+  ];
+  for (const candidate of candidates) {
+    if (candidate && isValidPublicHttpsWebhookBase(candidate)) {
+      return candidate;
+    }
+  }
+  return '';
+}
+
+export async function ensureTelegramWebhookRegistered(
+  getBotToken: () => string,
+  forceCheck = false
+): Promise<TelegramWebhookSetupResult> {
+  if (!forceCheck && webhookEnsurePromise) {
+    return webhookEnsurePromise;
+  }
+
+  const run = (async (): Promise<TelegramWebhookSetupResult> => {
+    activeBotTokenGetter = getBotToken;
+    const botToken = getBotToken();
+    if (!botToken) {
+      botRuntimeState.configured = false;
+      botRuntimeState.running = false;
+      botRuntimeState.mode = 'NONE';
+      botRuntimeState.watchdogActive = false;
+      return {
+        configured: false,
+        webhookRegistered: false,
+        lastError: 'STUDENT_TELEGRAM_BOT_TOKEN / TELEGRAM_BOT_TOKEN is not configured'
+      };
+    }
+
+    if (!botStartedAtMs) botStartedAtMs = Date.now();
+    botRuntimeState.configured = true;
+    botRuntimeState.startedAt = botRuntimeState.startedAt || new Date(botStartedAtMs).toISOString();
+
+    const rawWebhookToggle = String(process.env.TELEGRAM_ENABLE_WEBHOOK || '').trim().toLowerCase();
+    const webhookExplicitlyDisabled = rawWebhookToggle === 'false';
+    const candidateBase = resolveWebhookBaseUrl();
+    const expectedWebhookUrl = candidateBase ? `${candidateBase}/api/telegram/webhook` : '';
+
+    if (
+      !forceCheck &&
+      botRuntimeState.mode === 'WEBHOOK' &&
+      botRuntimeState.running &&
+      lastWebhookHealthCheckAtMs > 0 &&
+      Date.now() - lastWebhookHealthCheckAtMs < 10 * 60_000
+    ) {
+      return {
+        configured: true,
+        webhookRegistered: true,
+        webhookUrl: expectedWebhookUrl || undefined,
+        botUsername: botRuntimeState.botUsername,
+        botLink: botRuntimeState.botLink,
+        lastError: botRuntimeState.lastError
+      };
+    }
+
+    const [me, whInfo] = await Promise.all([
+      callTelegramApi(botToken, 'getMe'),
+      callTelegramApi(botToken, 'getWebhookInfo')
+    ]);
+
+    if (me.ok && me.result && typeof me.result === 'object') {
+      const info = me.result as { username?: string; first_name?: string };
+      botRuntimeState.botUsername = info.username;
+      botRuntimeState.botFirstName = info.first_name;
+      botRuntimeState.botLink = info.username ? `https://t.me/${info.username}` : undefined;
+    } else if (me.description) {
+      botRuntimeState.lastError = me.description;
+    }
+
+    const whResult =
+      whInfo.ok && whInfo.result && typeof whInfo.result === 'object'
+        ? (whInfo.result as { url?: string; pending_update_count?: number; last_error_message?: string })
+        : {};
+    const currentWebhookUrl = String(whResult.url || '').trim();
+    const pendingUpdateCount =
+      typeof whResult.pending_update_count === 'number' ? whResult.pending_update_count : 0;
+
+    if (webhookExplicitlyDisabled) {
+      return {
+        configured: true,
+        webhookRegistered: Boolean(currentWebhookUrl),
+        webhookUrl: currentWebhookUrl || undefined,
+        botUsername: botRuntimeState.botUsername,
+        botLink: botRuntimeState.botLink,
+        pendingUpdateCount,
+        skippedReason: 'TELEGRAM_ENABLE_WEBHOOK is explicitly set to false'
+      };
+    }
+
+    if (!expectedWebhookUrl) {
+      // Even without explicit base URL, preserve existing active webhook in serverless mode
+      const hasExistingWebhook = Boolean(currentWebhookUrl);
+      if (hasExistingWebhook) {
+        botRuntimeState.mode = 'WEBHOOK';
+        botRuntimeState.running = true;
+        botRuntimeState.watchdogActive = false;
+        lastWebhookHealthCheckAtMs = Date.now();
+      }
+      return {
+        configured: true,
+        webhookRegistered: hasExistingWebhook,
+        webhookUrl: currentWebhookUrl || undefined,
+        botUsername: botRuntimeState.botUsername,
+        botLink: botRuntimeState.botLink,
+        pendingUpdateCount,
+        lastError: hasExistingWebhook
+          ? whResult.last_error_message
+          : 'TELEGRAM_WEBHOOK_BASE_URL (or VERCEL_PROJECT_PRODUCTION_URL / VERCEL_URL) is not set'
+      };
+    }
+
+    const needsSetWebhook = forceCheck || currentWebhookUrl !== expectedWebhookUrl;
+    if (needsSetWebhook) {
+      const secretToken = getTelegramWebhookSecretToken(botToken);
+      const setRes = await callTelegramApi(botToken, 'setWebhook', {
+        url: expectedWebhookUrl,
+        secret_token: secretToken,
+        allowed_updates: ['message', 'callback_query'],
+        drop_pending_updates: false
+      });
+
+      lastWebhookHealthCheckAtMs = Date.now();
+      if (setRes.ok) {
+        clearPendingPollHandles();
+        activeLoopId += 1;
+        botRuntimeState.mode = 'WEBHOOK';
+        botRuntimeState.running = true;
+        botRuntimeState.watchdogActive = false;
+        botRuntimeState.lastError = undefined;
+        return {
+          configured: true,
+          webhookRegistered: true,
+          webhookUrl: expectedWebhookUrl,
+          botUsername: botRuntimeState.botUsername,
+          botLink: botRuntimeState.botLink,
+          pendingUpdateCount
+        };
+      }
+
+      botRuntimeState.lastError = setRes.description || 'setWebhook failed';
+      return {
+        configured: true,
+        webhookRegistered: Boolean(currentWebhookUrl),
+        webhookUrl: currentWebhookUrl || expectedWebhookUrl,
+        botUsername: botRuntimeState.botUsername,
+        botLink: botRuntimeState.botLink,
+        pendingUpdateCount,
+        lastError: botRuntimeState.lastError
+      };
+    }
+
+    lastWebhookHealthCheckAtMs = Date.now();
+    botRuntimeState.mode = 'WEBHOOK';
+    botRuntimeState.running = true;
+    botRuntimeState.watchdogActive = false;
+    if (!whResult.last_error_message) {
+      botRuntimeState.lastError = undefined;
+    }
+
+    return {
+      configured: true,
+      webhookRegistered: true,
+      webhookUrl: expectedWebhookUrl,
+      botUsername: botRuntimeState.botUsername,
+      botLink: botRuntimeState.botLink,
+      pendingUpdateCount,
+      lastError: whResult.last_error_message
+    };
+  })();
+
+  if (!forceCheck) {
+    webhookEnsurePromise = run.finally(() => {
+      webhookEnsurePromise = null;
+    });
+    return webhookEnsurePromise;
+  }
+  return run;
+}
+
 export function getTelegramStudentBotStatus(): TelegramStudentBotStatus {
+  const serverless = isServerlessRuntime();
+  const hasToken = activeBotTokenGetter ? Boolean(activeBotTokenGetter()) : botRuntimeState.configured;
+  const effectiveMode =
+    serverless && hasToken && botRuntimeState.mode === 'NONE' ? 'WEBHOOK' : botRuntimeState.mode;
+  const effectiveRunning = serverless && hasToken ? true : botRuntimeState.running;
   const liveUptime =
-    botRuntimeState.running && botStartedAtMs > 0
+    effectiveRunning && botStartedAtMs > 0
       ? Math.max(0, Math.floor((Date.now() - botStartedAtMs) / 1000))
       : 0;
   return {
     ...botRuntimeState,
+    configured: botRuntimeState.configured || hasToken,
+    running: effectiveRunning,
+    mode: effectiveMode,
     uptimeSeconds: liveUptime,
-    watchdogActive: Boolean(watchdogTimer),
+    watchdogActive: serverless ? false : Boolean(watchdogTimer),
     ...(botRuntimeState.firestoreStats ? { firestoreStats: { ...botRuntimeState.firestoreStats } } : {})
   };
 }
@@ -2576,8 +2787,13 @@ export async function diagnoseAndTestTelegramStudentBot(
     };
   }
 
-  // Ensure the 24/7 loop is running if it was somehow stopped
-  await ensureTelegramStudentBotRunning(getBotToken);
+  const serverless = isServerlessRuntime();
+  if (serverless) {
+    await ensureTelegramWebhookRegistered(getBotToken, true);
+  } else {
+    // Ensure the 24/7 loop is running if it was somehow stopped
+    await ensureTelegramStudentBotRunning(getBotToken);
+  }
 
   const me = await callTelegramApi(botToken, 'getMe');
   if (me.ok && me.result && typeof me.result === 'object') {
@@ -2598,18 +2814,18 @@ export async function diagnoseAndTestTelegramStudentBot(
     };
   }
 
-  // Check if Telegram has a conflicting/stale webhook blocking getUpdates
+  // Check webhook state; NEVER delete webhook in serverless mode
   let webhookCleared = false;
   let pendingUpdateCount = 0;
   const whInfo = await callTelegramApi(botToken, 'getWebhookInfo');
   if (whInfo.ok && whInfo.result && typeof whInfo.result === 'object') {
     const wh = whInfo.result as { url?: string; pending_update_count?: number; last_error_message?: string };
     pendingUpdateCount = typeof wh.pending_update_count === 'number' ? wh.pending_update_count : 0;
-    if (wh.url && botRuntimeState.mode !== 'WEBHOOK') {
+    if (!serverless && wh.url && botRuntimeState.mode !== 'WEBHOOK') {
       const del = await callTelegramApi(botToken, 'deleteWebhook', { drop_pending_updates: false });
       webhookCleared = del.ok;
     }
-    if (wh.last_error_message && botRuntimeState.mode === 'WEBHOOK') {
+    if (wh.last_error_message && (serverless || botRuntimeState.mode === 'WEBHOOK')) {
       botRuntimeState.lastError = `Webhook error: ${wh.last_error_message}`;
     }
   }
@@ -2622,9 +2838,12 @@ export async function diagnoseAndTestTelegramStudentBot(
   if (adminChatId && /^-?\d+$/.test(adminChatId.trim())) {
     const stats = botRuntimeState.firestoreStats;
     const statusNow = getTelegramStudentBotStatus();
+    const modeLabel = serverless
+      ? `${statusNow.mode} · Vercel Serverless Active`
+      : `${statusNow.mode} · 24/7 Watchdog Active`;
     const msg = [
       `✅ <b>የ24/7 ቴሌግራም ቦት ምርመራ (Bot Diagnostic)</b>`,
-      `🤖 <b>Bot:</b> @${escapeHtml(statusNow.botUsername || 'bot')} (${escapeHtml(statusNow.mode)} · 24/7 Watchdog Active)`,
+      `🤖 <b>Bot:</b> @${escapeHtml(statusNow.botUsername || 'bot')} (${escapeHtml(modeLabel)})`,
       `📚 <b>Firestore Data:</b> ${stats?.students ?? snapshot.students.length} ተማሪዎች · ${stats?.courses ?? snapshot.courses.length} ኮርሶች · ${stats?.teachers ?? snapshot.teachers.length} መምህራን · ${stats?.gradesKeys ?? Object.keys(snapshot.grades).length} ውጤቶች`,
       `📢 <b>Notices &amp; Fees:</b> ${stats?.announcements ?? snapshot.announcements.length} ማሳወቂያዎች · ${stats?.feePayments ?? snapshot.feePayments.length} ክፍያዎች`,
       `📬 <b>Pending Telegram Updates:</b> ${pendingUpdateCount}`
@@ -2683,7 +2902,7 @@ async function processUpdateWithTimeout(botToken: string, upd: TelegramUpdate): 
 }
 
 async function runPollIteration(loopId: number, fallbackToken: string): Promise<void> {
-  if (isShuttingDown || loopId !== activeLoopId) return;
+  if (isShuttingDown || isServerlessRuntime() || loopId !== activeLoopId) return;
 
   lastPollAttemptAtMs = Date.now();
   const currentToken = (activeBotTokenGetter ? activeBotTokenGetter() : fallbackToken) || fallbackToken;
@@ -2733,8 +2952,6 @@ async function runPollIteration(loopId: number, fallbackToken: string): Promise<
         if (typeof upd.update_id === 'number' && upd.update_id >= currentOffset) {
           currentOffset = upd.update_id + 1;
         }
-        botRuntimeState.totalUpdatesProcessed = (botRuntimeState.totalUpdatesProcessed || 0) + 1;
-        botRuntimeState.lastUpdateAt = new Date().toISOString();
         try {
           await processUpdateWithTimeout(currentToken, upd);
         } catch (err) {
@@ -2770,7 +2987,7 @@ async function runPollIteration(loopId: number, fallbackToken: string): Promise<
     }
     nextDelayMs = Math.min(15_000, 2_000 * Math.pow(2, Math.min(3, consecutivePollFailures - 1)));
   } finally {
-    if (!isShuttingDown && loopId === activeLoopId) {
+    if (!isShuttingDown && !isServerlessRuntime() && loopId === activeLoopId) {
       if (pollingTimer) clearTimeout(pollingTimer);
       pollingTimer = setTimeout(() => {
         void runPollIteration(loopId, fallbackToken);
@@ -2780,9 +2997,9 @@ async function runPollIteration(loopId: number, fallbackToken: string): Promise<
 }
 
 function ensureWatchdogStarted(): void {
-  if (watchdogTimer) return;
+  if (watchdogTimer || isServerlessRuntime()) return;
   watchdogTimer = setInterval(() => {
-    if (isShuttingDown) return;
+    if (isShuttingDown || isServerlessRuntime()) return;
     const token = activeBotTokenGetter ? activeBotTokenGetter() : '';
     if (!token) return;
 
@@ -2842,6 +3059,11 @@ export async function ensureTelegramStudentBotRunning(getBotToken: () => string)
   const token = getBotToken();
   if (!token) return;
 
+  if (isServerlessRuntime()) {
+    await ensureTelegramWebhookRegistered(getBotToken, false);
+    return;
+  }
+
   const isHealthyPolling =
     botRuntimeState.running &&
     botRuntimeState.mode === 'POLLING' &&
@@ -2861,6 +3083,14 @@ export async function startTelegramStudentBot(
   getBotToken: () => string,
   options?: { forcePolling?: boolean }
 ): Promise<void> {
+  if (isServerlessRuntime()) {
+    await Promise.all([
+      ensureTelegramWebhookRegistered(getBotToken, true),
+      loadSystemDataSnapshot(false).catch(() => null)
+    ]);
+    return;
+  }
+
   if (startInFlightPromise) {
     return startInFlightPromise;
   }
@@ -2917,18 +3147,10 @@ export async function startTelegramStudentBot(
     const rawWebhookToggle = String(process.env.TELEGRAM_ENABLE_WEBHOOK || '').trim().toLowerCase();
     const webhookExplicitlyDisabled = rawWebhookToggle === 'false';
     const webhookExplicitlyEnabled = rawWebhookToggle === 'true';
-    const explicitWebhookBase = String(process.env.TELEGRAM_WEBHOOK_BASE_URL || '').trim();
-    const runtimeAppUrl = String(process.env.APP_URL || '').trim();
-    const candidateBase = (explicitWebhookBase || (process.env.NODE_ENV === 'production' ? runtimeAppUrl : '')).replace(/\/+$/, '');
-
-    const isValidPublicHttpsBase =
-      /^https:\/\/[a-z0-9.-]+/i.test(candidateBase) &&
-      !candidateBase.includes('MY_APP_URL') &&
-      !/^https:\/\/(localhost|127\.0\.0\.1)/i.test(candidateBase) &&
-      !/^https:\/\/ais-(dev|pre)-/i.test(candidateBase);
+    const candidateBase = resolveWebhookBaseUrl();
 
     let canRegisterWebhook = false;
-    if (!options?.forcePolling && !webhookExplicitlyDisabled && isValidPublicHttpsBase) {
+    if (!options?.forcePolling && !webhookExplicitlyDisabled && candidateBase) {
       if (process.env.NODE_ENV === 'production' || webhookExplicitlyEnabled) {
         try {
           const probeResp = await fetch(`${candidateBase}/api/health`, {

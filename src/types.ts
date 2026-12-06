@@ -343,3 +343,107 @@ export interface SchoolAnnouncement {
   updatedAtMs: number;
 }
 
+export type ExamQuestionType = 'MCQ' | 'TRUE_FALSE' | 'MATCHING' | 'SHORT_ANSWER';
+export type ExamTargetAudienceMode = 'ALL' | 'SELECTED' | 'SINGLE';
+
+export interface ExamQuestionPublic {
+  id: string;
+  type: ExamQuestionType;
+  prompt: string;
+  options?: string[];
+  matchPrompts?: string[];
+  matchChoices?: string[];
+  points: number;
+}
+
+export interface ExamQuestionAnswerKeyEntry {
+  correctOptionIndex?: number;
+  correctBoolean?: boolean;
+  correctMatchIndices?: number[];
+  acceptedAnswers?: string[];
+  explanation?: string;
+}
+
+export interface CourseExam {
+  id: string;
+  courseId: string;
+  courseName: string;
+  program: ProgramType;
+  academicYear: string;
+  semester: string;
+  teacherName: string;
+  title: string;
+  instructions?: string;
+  targetAudienceMode?: ExamTargetAudienceMode;
+  targetStudentUids?: string[];
+  targetCriterionId: string;
+  targetCriterionLabel: string;
+  targetCriterionMax: number;
+  timeLimitMinutes: number;
+  published: boolean;
+  showScoreAfterSubmit: boolean;
+  allowRetake: boolean;
+  totalPoints: number;
+  questions: ExamQuestionPublic[];
+  createdAtIso: string;
+  createdAtMs: number;
+  updatedAtIso: string;
+  updatedAtMs: number;
+}
+
+export interface CourseExamAnswerKey {
+  id: string;
+  examId: string;
+  courseId: string;
+  teacherName: string;
+  answers: Record<string, ExamQuestionAnswerKeyEntry>;
+  updatedAtIso: string;
+  updatedAtMs: number;
+}
+
+export interface StudentSubmittedAnswer {
+  questionId: string;
+  selectedOptionIndex?: number;
+  selectedBoolean?: boolean;
+  matchingIndices?: number[];
+  textAnswer?: string;
+}
+
+export interface GradedQuestionResult {
+  questionId: string;
+  prompt: string;
+  type: ExamQuestionType;
+  maxPoints: number;
+  earnedPoints: number;
+  isCorrect: boolean;
+  studentAnswerDisplay: string;
+  correctAnswerDisplay?: string;
+  explanation?: string;
+}
+
+export interface ExamSubmission {
+  id: string;
+  examId: string;
+  courseId: string;
+  courseName: string;
+  academicYear: string;
+  semester: string;
+  studentUid: string;
+  studentId: string;
+  studentName: string;
+  program: ProgramType;
+  targetCriterionId: string;
+  targetCriterionLabel: string;
+  targetCriterionMax: number;
+  earnedPoints: number;
+  totalPoints: number;
+  percentage: number;
+  scaledScore: number;
+  answers: Record<string, StudentSubmittedAnswer>;
+  gradedItems: GradedQuestionResult[];
+  durationSeconds?: number;
+  submittedAtIso: string;
+  submittedAtMs: number;
+}
+
+

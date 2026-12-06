@@ -35,12 +35,16 @@ import {
   Cloud,
   Bell,
   Clock,
-  Pin
+  Pin,
+  ClipboardCheck
 } from 'lucide-react';
 import {
   AssessmentCriterionItem,
   Course,
   CourseAssessmentConfig,
+  CourseExam,
+  CourseExamAnswerKey,
+  ExamSubmission,
   GradeBreakdown,
   OfficialSignaturesConfig,
   SchoolAnnouncement,
@@ -70,6 +74,7 @@ import { exportCourseGradesToExcel, downloadCourseGradeTemplateExcel, ExcelApply
 import { ExcelUploadModal } from './ExcelUploadModal.tsx';
 import { CourseGradeReportPdfModal } from './CourseGradeReportPdfModal.tsx';
 import { BatchScoreFillModal } from './BatchScoreFillModal.tsx';
+import { TeacherExamManagerModal } from './TeacherExamManagerModal.tsx';
 import { syncGradesToFirestore } from '../services/firebaseSync.ts';
 import { TeacherGradeDesktopRow } from './GradeEntryRows.tsx';
 import {
@@ -114,6 +119,14 @@ interface TeacherPortalProps {
   churchLogo?: string;
   officialConfig?: OfficialSignaturesConfig;
   announcements?: SchoolAnnouncement[];
+  courseExams?: CourseExam[];
+  examKeysByExamId?: Record<string, CourseExamAnswerKey>;
+  examSubmissions?: ExamSubmission[];
+  onExamSaved?: (exam: CourseExam, answerKey: CourseExamAnswerKey) => void;
+  onExamDeleted?: (examId: string) => void;
+  onExamKeysLoaded?: (keys: Record<string, CourseExamAnswerKey>) => void;
+  onExamSubmissionUpserted?: (sub: ExamSubmission) => void;
+  onExamSubmissionDeleted?: (subId: string) => void;
 }
 
 export const TeacherPortal: React.FC<TeacherPortalProps> = ({
@@ -130,7 +143,15 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = ({
   teachers = [],
   churchLogo,
   officialConfig,
-  announcements = []
+  announcements = [],
+  courseExams = [],
+  examKeysByExamId = {},
+  examSubmissions = [],
+  onExamSaved,
+  onExamDeleted,
+  onExamKeysLoaded,
+  onExamSubmissionUpserted,
+  onExamSubmissionDeleted
 }) => {
   const { lang, t } = useLanguage();
   const isElevatedRole = userRole === 'ADMIN' || userRole === 'DEAN' || userRole === 'REGISTRAR';
@@ -215,6 +236,7 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = ({
   const [batchInitialCriterionId, setBatchInitialCriterionId] = useState<string | undefined>(undefined);
   const [isPdfModalOpen, setIsPdfModalOpen] = useState(false);
   const [pdfAutoDownload, setPdfAutoDownload] = useState(false);
+  const [isExamManagerOpen, setIsExamManagerOpen] = useState(false);
   const [isInlineEditorOpen, setIsInlineEditorOpen] = useState(true);
   const [modalViewMode, setModalViewMode] = useState<'horizontal' | 'grid'>('horizontal');
   const [isSavingGrades, setIsSavingGrades] = useState(false);
@@ -268,6 +290,11 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = ({
         ? sortStudentsByAmharicName(students.filter((s) => isStudentEnrolledInCourse(s, activeCourse)))
         : [],
     [activeCourse, students]
+  );
+
+  const activeCourseExams = useMemo(
+    () => (activeCourse ? courseExams.filter((ex) => ex.courseId === activeCourse.id) : []),
+    [courseExams, activeCourse]
   );
 
   const [editingItems, setEditingItems] = useState<AssessmentCriterionItem[]>(() =>
@@ -1646,6 +1673,25 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = ({
                   <span>{t('ተመሳሳይ ውጤት ለሁሉም ሙላ', 'Batch Fill All')}</span>
                 </button>
 
+                {/* Online Exams & Auto-Grading Manager Button */}
+                <button
+                  type="button"
+                  onClick={() => setIsExamManagerOpen(true)}
+                  className="bg-violet-600 hover:bg-violet-700 text-white border border-violet-700 text-xs px-3.5 py-2 rounded-xl font-bold transition-all flex items-center gap-1.5 cursor-pointer shadow-sm hover:shadow-md"
+                  title={t(
+                    'ፈተና ከነመልሱ ለማዘጋጀት፣ ተማሪዎች እንዲፈተኑ ለመልቀቅና ውጤት በራስ-ሰር ለማረም',
+                    'Create online exams with answer keys, publish for students, and view auto-graded results'
+                  )}
+                >
+                  <ClipboardCheck className="w-4 h-4 text-amber-300" />
+                  <span>
+                    {t(
+                      `ኦንላይን ፈተና (${activeCourseExams.length})`,
+                      `Online Exams (${activeCourseExams.length})`
+                    )}
+                  </span>
+                </button>
+
                 {/* Excel Upload Button (ኤክሴል መጫኛ) */}
                 <button
                   type="button"
@@ -2659,6 +2705,29 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = ({
             setPdfAutoDownload(false);
           }}
           autoDownload={pdfAutoDownload}
+        />
+      )}
+
+      {/* MODAL: Teacher Online Exam Builder & Auto-Grader */}
+      {isExamManagerOpen && activeCourse && (
+        <TeacherExamManagerModal
+          course={activeCourse}
+          students={students}
+          enrolledStudents={enrolledStudents}
+          exams={activeCourseExams}
+          examKeysByExamId={examKeysByExamId}
+          submissions={examSubmissions}
+          grades={localGrades}
+          currentYear={currentYear}
+          currentSemester={currentSemester}
+          onSaveGrades={onSaveGrades}
+          onExamSaved={(ex, key) => onExamSaved?.(ex, key)}
+          onExamDeleted={(id) => onExamDeleted?.(id)}
+          onExamKeysLoaded={(keys) => onExamKeysLoaded?.(keys)}
+          onSubmissionUpserted={(sub) => onExamSubmissionUpserted?.(sub)}
+          onSubmissionDeleted={(subId) => onExamSubmissionDeleted?.(subId)}
+          showNotify={showNotify}
+          onClose={() => setIsExamManagerOpen(false)}
         />
       )}
     </div>
