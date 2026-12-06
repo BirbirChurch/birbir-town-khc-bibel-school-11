@@ -2530,8 +2530,10 @@ export interface TelegramWebhookSetupResult {
 
 export function isServerlessRuntime(): boolean {
   return Boolean(
-    process.env.VERCEL ||
+    process.env.VERCEL === '1' ||
+      process.env.VERCEL ||
       process.env.VERCEL_ENV ||
+      process.env.VERCEL_URL ||
       process.env.AWS_LAMBDA_FUNCTION_NAME ||
       process.env.NETLIFY
   );
@@ -2693,6 +2695,7 @@ export async function ensureTelegramWebhookRegistered(
         botRuntimeState.running = true;
         botRuntimeState.watchdogActive = false;
         botRuntimeState.lastError = undefined;
+        console.log(`[Telegram Student Bot] 24/7 Vercel Webhook active at ${expectedWebhookUrl}`);
         return {
           configured: true,
           webhookRegistered: true,
