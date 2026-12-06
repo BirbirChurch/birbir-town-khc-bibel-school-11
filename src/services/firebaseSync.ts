@@ -8,8 +8,6 @@ import {
   collection,
   query,
   where,
-  orderBy,
-  limit,
   writeBatch,
   onSnapshot,
   Unsubscribe
@@ -849,11 +847,13 @@ export async function markSecurityAlertReadInFirestore(alertId: string): Promise
 export async function markAllSecurityAlertsReadInFirestore(alertIds: string[]): Promise<{ success: boolean; error?: string }> {
   if (alertIds.length === 0) return { success: true };
   try {
-    const batch = writeBatch(db);
-    alertIds.slice(0, 200).forEach((id) => {
-      batch.update(doc(db, 'security_alerts', id), { read: true });
-    });
-    await batch.commit();
+    for (let i = 0; i < alertIds.length; i += 450) {
+      const batch = writeBatch(db);
+      alertIds.slice(i, i + 450).forEach((id) => {
+        batch.update(doc(db, 'security_alerts', id), { read: true });
+      });
+      await batch.commit();
+    }
     return { success: true };
   } catch (e: any) {
     handleFirestoreError(e, OperationType.UPDATE, 'security_alerts');
@@ -875,11 +875,13 @@ export async function deleteSecurityAlertInFirestore(alertId: string): Promise<{
 export async function clearAllSecurityAlertsInFirestore(alertIds: string[]): Promise<{ success: boolean; error?: string }> {
   if (alertIds.length === 0) return { success: true };
   try {
-    const batch = writeBatch(db);
-    alertIds.slice(0, 200).forEach((id) => {
-      batch.delete(doc(db, 'security_alerts', id));
-    });
-    await batch.commit();
+    for (let i = 0; i < alertIds.length; i += 450) {
+      const batch = writeBatch(db);
+      alertIds.slice(i, i + 450).forEach((id) => {
+        batch.delete(doc(db, 'security_alerts', id));
+      });
+      await batch.commit();
+    }
     return { success: true };
   } catch (e: any) {
     handleFirestoreError(e, OperationType.DELETE, 'security_alerts');
@@ -892,7 +894,7 @@ export function subscribeToSecurityAlerts(
 ): () => void {
   const path = 'security_alerts';
   try {
-    const q = query(collection(db, path), orderBy('timestampMs', 'desc'), limit(100));
+    const q = query(collection(db, path));
     return onSnapshot(
       q,
       (snapshot) => {
@@ -903,6 +905,7 @@ export function subscribeToSecurityAlerts(
             list.push(data);
           }
         });
+        list.sort((a, b) => (b.timestampMs || 0) - (a.timestampMs || 0));
         onAlertsChange(list);
       },
       (err) => {
@@ -985,7 +988,7 @@ export function subscribeToAllBlockedBrowsers(
 ): () => void {
   const path = 'blocked_browsers';
   try {
-    const q = query(collection(db, path), orderBy('blockedAtMs', 'desc'), limit(100));
+    const q = query(collection(db, path));
     return onSnapshot(
       q,
       (snapshot) => {
@@ -996,6 +999,7 @@ export function subscribeToAllBlockedBrowsers(
             list.push(data);
           }
         });
+        list.sort((a, b) => (b.blockedAtMs || 0) - (a.blockedAtMs || 0));
         onListChange(list);
       },
       (err) => {
@@ -1090,7 +1094,7 @@ export function subscribeToActiveSessions(
 ): () => void {
   const path = 'active_sessions';
   try {
-    const q = query(collection(db, path), orderBy('lastSeenMs', 'desc'), limit(100));
+    const q = query(collection(db, path));
     return onSnapshot(
       q,
       (snapshot) => {
@@ -1101,6 +1105,7 @@ export function subscribeToActiveSessions(
             list.push(data);
           }
         });
+        list.sort((a, b) => (b.lastSeenMs || 0) - (a.lastSeenMs || 0));
         onSessionsChange(list);
       },
       (err) => {
@@ -1232,7 +1237,7 @@ export function subscribeToTeacherProfiles(
 ): () => void {
   const path = 'teacher_profiles';
   try {
-    const q = query(collection(db, path), orderBy('updatedAtMs', 'desc'), limit(200));
+    const q = query(collection(db, path));
     return onSnapshot(
       q,
       (snapshot) => {
@@ -1243,6 +1248,7 @@ export function subscribeToTeacherProfiles(
             list.push(data);
           }
         });
+        list.sort((a, b) => (b.updatedAtMs || 0) - (a.updatedAtMs || 0));
         onProfilesChange(list);
       },
       (err) => {
@@ -1335,7 +1341,7 @@ export function subscribeToStudentFeePayments(
 ): () => void {
   const path = 'student_fee_payments';
   try {
-    const q = query(collection(db, path), orderBy('updatedAtMs', 'desc'), limit(500));
+    const q = query(collection(db, path));
     return onSnapshot(
       q,
       (snapshot) => {
@@ -1346,6 +1352,7 @@ export function subscribeToStudentFeePayments(
             list.push(data);
           }
         });
+        list.sort((a, b) => (b.updatedAtMs || 0) - (a.updatedAtMs || 0));
         onPaymentsChange(list);
       },
       (err) => {
@@ -1440,7 +1447,7 @@ export function subscribeToFinancialLedger(
 ): () => void {
   const path = 'financial_ledger';
   try {
-    const q = query(collection(db, path), orderBy('updatedAtMs', 'desc'), limit(500));
+    const q = query(collection(db, path));
     return onSnapshot(
       q,
       (snapshot) => {
@@ -1451,6 +1458,7 @@ export function subscribeToFinancialLedger(
             list.push(data);
           }
         });
+        list.sort((a, b) => (b.updatedAtMs || 0) - (a.updatedAtMs || 0));
         onEntriesChange(list);
       },
       (err) => {
@@ -1538,7 +1546,7 @@ export function subscribeToSchoolAnnouncements(
 ): () => void {
   const path = 'school_announcements';
   try {
-    const q = query(collection(db, path), orderBy('updatedAtMs', 'desc'), limit(200));
+    const q = query(collection(db, path));
     return onSnapshot(
       q,
       (snapshot) => {
@@ -1549,6 +1557,7 @@ export function subscribeToSchoolAnnouncements(
             list.push(data);
           }
         });
+        list.sort((a, b) => (b.updatedAtMs || 0) - (a.updatedAtMs || 0));
         onAnnouncementsChange(list);
       },
       (err) => {
@@ -1693,7 +1702,7 @@ export function subscribeToCourseExams(
 ): () => void {
   const path = 'course_exams';
   try {
-    const q = query(collection(db, path), orderBy('updatedAtMs', 'desc'), limit(200));
+    const q = query(collection(db, path));
     return onSnapshot(
       q,
       (snapshot) => {
@@ -1704,6 +1713,7 @@ export function subscribeToCourseExams(
             list.push(data);
           }
         });
+        list.sort((a, b) => (b.updatedAtMs || 0) - (a.updatedAtMs || 0));
         onExamsChange(list);
       },
       (err) => {
@@ -1719,7 +1729,7 @@ export function subscribeToCourseExams(
 export async function fetchCourseExamKeysByIds(
   examIds: string[]
 ): Promise<Record<string, CourseExamAnswerKey>> {
-  const unique = Array.from(new Set(examIds.map((id) => id.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 128)).filter(Boolean))).slice(0, 100);
+  const unique = Array.from(new Set(examIds.map((id) => id.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 128)).filter(Boolean)));
   if (unique.length === 0) return {};
 
   const out: Record<string, CourseExamAnswerKey> = {};
@@ -1748,8 +1758,8 @@ export function subscribeToExamSubmissions(options: {
   const path = 'exam_submissions';
   try {
     const q = options.studentUid
-      ? query(collection(db, path), where('studentUid', '==', options.studentUid), limit(200))
-      : query(collection(db, path), orderBy('submittedAtMs', 'desc'), limit(400));
+      ? query(collection(db, path), where('studentUid', '==', options.studentUid))
+      : query(collection(db, path));
 
     return onSnapshot(
       q,

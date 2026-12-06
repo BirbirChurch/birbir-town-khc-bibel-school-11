@@ -323,8 +323,7 @@ async function fetchFirestoreDocument(
 
 async function listFirestoreCollection(
   cfg: FirebaseAppletConfig,
-  collectionName: string,
-  pageSize = 200
+  collectionName: string
 ): Promise<{ ok: boolean; items: Array<Record<string, unknown>>; error?: string }> {
   const dbId = cfg.firestoreDatabaseId || '(default)';
   const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(cfg.projectId)}/databases/${encodeURIComponent(dbId)}/documents:runQuery?key=${encodeURIComponent(cfg.apiKey)}`;
@@ -338,8 +337,7 @@ async function listFirestoreCollection(
       },
       body: JSON.stringify({
         structuredQuery: {
-          from: [{ collectionId: collectionName }],
-          limit: pageSize
+          from: [{ collectionId: collectionName }]
         }
       })
     });
@@ -475,9 +473,9 @@ async function loadSystemDataSnapshot(forceRefresh = false): Promise<SystemDataS
     fetchFirestoreDocument(cfg, 'system_state', 'courses'),
     fetchFirestoreDocument(cfg, 'system_state', 'grades'),
     fetchFirestoreDocument(cfg, 'system_state', 'passwords'),
-    listFirestoreCollection(cfg, 'student_fee_payments', 300),
-    listFirestoreCollection(cfg, 'school_announcements', 100),
-    listFirestoreCollection(cfg, 'teacher_profiles', 200)
+    listFirestoreCollection(cfg, 'student_fee_payments'),
+    listFirestoreCollection(cfg, 'school_announcements'),
+    listFirestoreCollection(cfg, 'teacher_profiles')
   ]);
 
   const errors = [

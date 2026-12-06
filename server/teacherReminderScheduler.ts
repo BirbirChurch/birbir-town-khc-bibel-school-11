@@ -142,8 +142,7 @@ async function fetchFirestoreDocument(
 
 async function listFirestoreCollection(
   cfg: FirebaseAppletConfig,
-  collectionName: string,
-  pageSize = 200
+  collectionName: string
 ): Promise<{ ok: boolean; items: Array<Record<string, unknown>>; error?: string }> {
   const dbId = cfg.firestoreDatabaseId || '(default)';
   const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(cfg.projectId)}/databases/${encodeURIComponent(dbId)}/documents:runQuery?key=${encodeURIComponent(cfg.apiKey)}`;
@@ -154,8 +153,7 @@ async function listFirestoreCollection(
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify({
         structuredQuery: {
-          from: [{ collectionId: collectionName }],
-          limit: pageSize
+          from: [{ collectionId: collectionName }]
         }
       })
     });
@@ -272,7 +270,7 @@ export async function runOneWeekTeacherReminderCheck(params: {
     const [coursesRes, metaRes, profilesRes, receiptsRes] = await Promise.all([
       fetchFirestoreDocument(cfg, 'system_state', 'courses'),
       fetchFirestoreDocument(cfg, 'system_state', 'meta'),
-      listFirestoreCollection(cfg, 'teacher_profiles', 200),
+      listFirestoreCollection(cfg, 'teacher_profiles'),
       fetchFirestoreDocument(cfg, '_system_settings', 'teacher_course_reminders')
     ]);
 

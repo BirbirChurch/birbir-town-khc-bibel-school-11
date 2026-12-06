@@ -1669,7 +1669,7 @@ export default function App() {
         telegramTarget: 'Telegram Admin'
       };
 
-      setSecurityAlerts((prev) => [newAlert, ...prev].slice(0, 100));
+      setSecurityAlerts((prev) => [newAlert, ...prev]);
       const createAlertPromise = recordSecurityAlertToFirestore(newAlert);
 
       // Enrich context quickly (max 1.2s wait on cold page load), then dispatch Email, SMS & Telegram warnings
@@ -1898,8 +1898,7 @@ export default function App() {
           (a) => !remoteMap.has(a.id) && now - a.timestampMs < 15000
         );
         const combined = [...recentLocalOnly, ...remoteAlerts]
-          .sort((a, b) => b.timestampMs - a.timestampMs)
-          .slice(0, 100);
+          .sort((a, b) => b.timestampMs - a.timestampMs);
         return combined;
       });
 
