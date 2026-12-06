@@ -74,4 +74,8 @@ async function startServer() {
   });
 }
 
-void startServer();
+if (!isServerlessRuntime()) {
+  void startServer();
+}
+
+export default app;
