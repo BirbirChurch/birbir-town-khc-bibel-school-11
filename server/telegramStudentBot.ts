@@ -12,10 +12,11 @@ import type {
   TeacherProfile
 } from '../src/types.ts';
 import { getDefaultSemesterFee } from '../src/types.ts';
-import { PRELOADED_COURSES, PRELOADED_STUDENTS, PRELOADED_TEACHERS } from '../src/data/initialData.ts';
+import { DEFAULT_TEACHER_KEYS, PRELOADED_COURSES, PRELOADED_STUDENTS, PRELOADED_TEACHERS } from '../src/data/initialData.ts';
 import { getInitial2018HistoricalCourses } from '../src/data/curriculumCourses.ts';
 import {
   getCourseAssessmentItems,
+  getCriterionScore,
   getEffectiveGradeValues,
   getStudentPerformanceStats,
   is2018DiplomaEntrant,
@@ -23,6 +24,7 @@ import {
   normalizeCourseAliasId,
   resolveGradeBreakdown
 } from '../src/utils/gradeCalculations.ts';
+import { sortStudentsByAmharicName } from '../src/utils/amharicSort.ts';
 import {
   doesFirstNameMatchStudent,
   doesFullNameMatchStudent,
@@ -65,6 +67,7 @@ export interface SystemDataSnapshot {
   announcements: SchoolAnnouncement[];
   teachers: string[];
   teacherProfiles: TeacherProfile[];
+  userPasswords: Record<string, string>;
   loadedAtMs: number;
 }
 
@@ -150,7 +153,25 @@ interface PendingIdVerification {
 }
 
 const PENDING_VERIFICATION_TTL_MS = 5 * 60_000;
+const VERIFIED_TEACHER_SESSION_TTL_MS = 30 * 60_000;
 const pendingIdVerifications = new Map<number, PendingIdVerification>();
+
+interface PendingTeacherAuth {
+  teacherName: string;
+  attempts: number;
+  expiresAt: number;
+  targetCourseHash?: string;
+  targetPage?: number;
+}
+
+interface VerifiedTeacherSession {
+  teacherName: string;
+  normTeacher: string;
+  expiresAt: number;
+}
+
+const pendingTeacherAuths = new Map<number, PendingTeacherAuth>();
+const verifiedTeacherSessions = new Map<number, VerifiedTeacherSession>();
 
 function getActivePendingVerification(chatId: number): PendingIdVerification | undefined {
   const entry = pendingIdVerifications.get(chatId);
@@ -163,11 +184,67 @@ function getActivePendingVerification(chatId: number): PendingIdVerification | u
 }
 
 function setPendingVerification(chatId: number, entry: PendingIdVerification): void {
+  pendingTeacherAuths.delete(chatId);
   if (pendingIdVerifications.size > 1000) {
     const oldest = pendingIdVerifications.keys().next().value;
     if (oldest !== undefined) pendingIdVerifications.delete(oldest);
   }
   pendingIdVerifications.set(chatId, entry);
+}
+
+function getActivePendingTeacherAuth(chatId: number): PendingTeacherAuth | undefined {
+  const entry = pendingTeacherAuths.get(chatId);
+  if (!entry) return undefined;
+  if (Date.now() > entry.expiresAt) {
+    pendingTeacherAuths.delete(chatId);
+    return undefined;
+  }
+  return entry;
+}
+
+function setPendingTeacherAuth(chatId: number, entry: PendingTeacherAuth): void {
+  pendingIdVerifications.delete(chatId);
+  if (pendingTeacherAuths.size > 1000) {
+    const oldest = pendingTeacherAuths.keys().next().value;
+    if (oldest !== undefined) pendingTeacherAuths.delete(oldest);
+  }
+  pendingTeacherAuths.set(chatId, entry);
+}
+
+function getVerifiedTeacherSession(chatId: number, expectedTeacherName?: string): VerifiedTeacherSession | undefined {
+  const entry = verifiedTeacherSessions.get(chatId);
+  if (!entry) return undefined;
+  if (Date.now() > entry.expiresAt) {
+    verifiedTeacherSessions.delete(chatId);
+    return undefined;
+  }
+  if (expectedTeacherName) {
+    const normExpected = normalizeAmharicForComparison(stripTeacherTitles(expectedTeacherName));
+    if (entry.teacherName.trim() !== expectedTeacherName.trim() && entry.normTeacher !== normExpected) {
+      return undefined;
+    }
+  }
+  entry.expiresAt = Date.now() + VERIFIED_TEACHER_SESSION_TTL_MS;
+  return entry;
+}
+
+function setVerifiedTeacherSession(chatId: number, teacherName: string): void {
+  if (verifiedTeacherSessions.size > 1000) {
+    const oldest = verifiedTeacherSessions.keys().next().value;
+    if (oldest !== undefined) verifiedTeacherSessions.delete(oldest);
+  }
+  verifiedTeacherSessions.set(chatId, {
+    teacherName,
+    normTeacher: normalizeAmharicForComparison(stripTeacherTitles(teacherName)),
+    expiresAt: Date.now() + VERIFIED_TEACHER_SESSION_TTL_MS
+  });
+}
+
+function clearTeacherAuthState(chatId: number, clearVerifiedSession = false): void {
+  pendingTeacherAuths.delete(chatId);
+  if (clearVerifiedSession) {
+    verifiedTeacherSessions.delete(chatId);
+  }
 }
 
 function checkChatRateLimit(chatId: number): boolean {
@@ -408,6 +485,7 @@ async function loadSystemDataSnapshot(forceRefresh = false): Promise<SystemDataS
       announcements: prev?.announcements || [],
       teachers: fallbackTeachers,
       teacherProfiles: fallbackProfiles,
+      userPasswords: prev?.userPasswords || { ...DEFAULT_TEACHER_KEYS },
       loadedAtMs: now
     };
     botRuntimeState.firestoreStats = {
@@ -423,11 +501,12 @@ async function loadSystemDataSnapshot(forceRefresh = false): Promise<SystemDataS
     return cachedSnapshot;
   }
 
-  const [metaRes, studentsRes, coursesRes, gradesRes, feeRes, annRes, teacherProfilesRes] = await Promise.all([
+  const [metaRes, studentsRes, coursesRes, gradesRes, passwordsRes, feeRes, annRes, teacherProfilesRes] = await Promise.all([
     fetchFirestoreDocument(cfg, 'system_state', 'meta'),
     fetchFirestoreDocument(cfg, 'system_state', 'students'),
     fetchFirestoreDocument(cfg, 'system_state', 'courses'),
     fetchFirestoreDocument(cfg, 'system_state', 'grades'),
+    fetchFirestoreDocument(cfg, 'system_state', 'passwords'),
     listFirestoreCollection(cfg, 'student_fee_payments', 300),
     listFirestoreCollection(cfg, 'school_announcements', 100),
     listFirestoreCollection(cfg, 'teacher_profiles', 200)
@@ -438,6 +517,7 @@ async function loadSystemDataSnapshot(forceRefresh = false): Promise<SystemDataS
     studentsRes.error,
     coursesRes.error,
     gradesRes.error,
+    passwordsRes.error,
     feeRes.error,
     annRes.error,
     teacherProfilesRes.error
@@ -446,6 +526,7 @@ async function loadSystemDataSnapshot(forceRefresh = false): Promise<SystemDataS
   const studentsDoc = studentsRes.data;
   const coursesDoc = coursesRes.data;
   const gradesDoc = gradesRes.data;
+  const passwordsDoc = passwordsRes.data;
 
   const metaTeachers = Array.isArray(metaDoc?.teachers)
     ? (metaDoc.teachers as unknown[]).filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
@@ -478,6 +559,10 @@ async function loadSystemDataSnapshot(forceRefresh = false): Promise<SystemDataS
     gradesRes.ok && gradesDoc?.data && typeof gradesDoc.data === 'object'
       ? (gradesDoc.data as Record<string, GradeBreakdown>)
       : prev?.grades || {};
+  const remotePasswords =
+    passwordsRes.ok && passwordsDoc?.data && typeof passwordsDoc.data === 'object'
+      ? (passwordsDoc.data as Record<string, string>)
+      : prev?.userPasswords || {};
 
   const mergedCourses = remoteCourses
     ? mergeCoursesWithPreloaded(remoteCourses)
@@ -496,6 +581,7 @@ async function loadSystemDataSnapshot(forceRefresh = false): Promise<SystemDataS
     announcements: annRes.ok ? (annRes.items as unknown as SchoolAnnouncement[]) : prev?.announcements || [],
     teachers: mergedTeachers,
     teacherProfiles,
+    userPasswords: { ...DEFAULT_TEACHER_KEYS, ...remotePasswords },
     loadedAtMs: now
   };
 
@@ -1227,12 +1313,295 @@ export function buildTeacherScheduleMessage(
   return {
     htmlText: fullText,
     keyboard: [
+      [{ text: '📝 የራሴ ውጤት መሙያ (My Gradebook)', callback_data: `tg:${cbKey}` }],
       [{ text: `📢 የመምህራን ማስታወቂያዎች${teacherNoticeCount > 0 ? ` (${teacherNoticeCount})` : ''}`, callback_data: 'tn:TEACHERS' }],
       [
         { text: '🔄 አድስ (Refresh)', callback_data: `tc:${cbKey}` },
         { text: '🏠 ዋና መግቢያ', callback_data: 'sh:help' }
       ]
     ]
+  };
+}
+
+export function getCourseCallbackKey(courseId: string): string {
+  return crypto.createHash('sha1').update(String(courseId || '').trim()).digest('hex').slice(0, 10);
+}
+
+function getCoursesAssignedToTeacher(teacherName: string, courses: Course[], now: Date = new Date()): Course[] {
+  const normTarget = normalizeAmharicForComparison(stripTeacherTitles(teacherName));
+  return courses
+    .filter((c) => {
+      if (!c.teacher) return false;
+      const tClean = c.teacher.trim();
+      return (
+        tClean === teacherName.trim() ||
+        normalizeAmharicForComparison(stripTeacherTitles(tClean)) === normTarget
+      );
+    })
+    .sort((a, b) => {
+      const sa = getCourseScheduleStatus(a, now);
+      const sb = getCourseScheduleStatus(b, now);
+      const phaseRank = (p: ReturnType<typeof getCourseScheduleStatus>['phase']) => {
+        if (p === 'TODAY' || p === 'ONE_WEEK_ALERT') return 0;
+        if (p === 'ONGOING') return 1;
+        if (p === 'UPCOMING') return 2;
+        if (p === 'UNSCHEDULED') return 3;
+        return 4;
+      };
+      const pr = phaseRank(sa.phase) - phaseRank(sb.phase);
+      if (pr !== 0) return pr;
+      return `${b.academicYear || '2019'}_${b.semester || '1'}`.localeCompare(
+        `${a.academicYear || '2019'}_${a.semester || '1'}`
+      );
+    });
+}
+
+function resolveTeacherPasskey(teacherName: string, userPasswords: Record<string, string>): string {
+  const normTarget = normalizeAmharicForComparison(stripTeacherTitles(teacherName));
+  const direct = String(userPasswords[teacherName] || '').trim();
+  if (direct && direct !== 'teacher123') return direct;
+
+  for (const [k, v] of Object.entries(userPasswords)) {
+    if (k.startsWith('_locked_') || !v || v === 'teacher123') continue;
+    if (
+      k.trim() === teacherName.trim() ||
+      normalizeAmharicForComparison(stripTeacherTitles(k)) === normTarget
+    ) {
+      return String(v).trim();
+    }
+  }
+
+  const defaultKey = String(DEFAULT_TEACHER_KEYS[teacherName] || '').trim();
+  if (defaultKey) return defaultKey;
+  for (const [k, v] of Object.entries(DEFAULT_TEACHER_KEYS)) {
+    if (normalizeAmharicForComparison(stripTeacherTitles(k)) === normTarget) {
+      return String(v).trim();
+    }
+  }
+  return '';
+}
+
+function isTeacherAccountLocked(teacherName: string, userPasswords: Record<string, string>): boolean {
+  if (userPasswords[`_locked_${teacherName}`] === 'true') return true;
+  const normTarget = normalizeAmharicForComparison(stripTeacherTitles(teacherName));
+  for (const [k, v] of Object.entries(userPasswords)) {
+    if (!k.startsWith('_locked_')) continue;
+    const lockedName = k.slice('_locked_'.length);
+    if (normalizeAmharicForComparison(stripTeacherTitles(lockedName)) === normTarget && v === 'true') {
+      return true;
+    }
+  }
+  return false;
+}
+
+function verifyTeacherPasskeyTimingSafe(providedRaw: string, expectedRaw: string): boolean {
+  const provided = String(providedRaw || '').trim().toLowerCase();
+  const expected = String(expectedRaw || '').trim().toLowerCase();
+  if (!provided || !expected) return false;
+  const h1 = crypto.createHmac('sha256', 'bk-teacher-auth').update(provided).digest();
+  const h2 = crypto.createHmac('sha256', 'bk-teacher-auth').update(expected).digest();
+  return crypto.timingSafeEqual(h1, h2);
+}
+
+function buildTeacherPasskeyPromptMessage(teacherName: string): { htmlText: string; keyboard: TelegramInlineButton[][] } {
+  const cbKey = getTeacherCallbackKey(teacherName);
+  return {
+    htmlText: [
+      `🔐 <b>የመምህር ውጤት መሙያ ማረጋገጫ</b>`,
+      `👨‍🏫 <b>መምህር:</b> ${escapeHtml(teacherName)}`,
+      ``,
+      `የራስዎን ውጤት መሙያ (Gradebook) ለመመልከት እባክዎ የመምህር የግል መግቢያ ቁልፍዎን (Passkey) ይጻፉ።`,
+      ``,
+      `<i>ለመሰረዝ /cancel ይጻፉ።</i>`
+    ].join('\n'),
+    keyboard: [[{ text: '⬅️ ወደ ምደባ ተመለስ', callback_data: `tc:${cbKey}` }]]
+  };
+}
+
+export function buildTeacherGradebookCourseListMessage(
+  teacherName: string,
+  snapshot: SystemDataSnapshot,
+  now: Date = new Date()
+): { htmlText: string; keyboard: TelegramInlineButton[][] } {
+  const assignedCourses = getCoursesAssignedToTeacher(teacherName, snapshot.courses, now);
+  const cbKey = getTeacherCallbackKey(teacherName);
+  const clock = buildDualCalendarSnapshot(now, 'Africa/Addis_Ababa');
+
+  const lines: string[] = [
+    `🏫 <b>የብርብር ከተማ ቃለ ሕይወት መጽሐፍ ቅዱስ ትምህርት ቤት</b>`,
+    `📝 <b>የመምህር ውጤት መሙያ (Gradebook)</b>`,
+    `━━━━━━━━━━━━━━━━━━━━`,
+    `👨‍🏫 <b>መምህር:</b> ${escapeHtml(teacherName)}`,
+    `🗓 <i>${escapeHtml(clock.ethiopian.dateFormattedAm)}</i>`,
+    ``
+  ];
+
+  const keyboard: TelegramInlineButton[][] = [];
+
+  if (assignedCourses.length === 0) {
+    lines.push(`📚 በአሁኑ ወቅት ለእርስዎ የተመደበ ኮርስ የለም።`);
+  } else {
+    lines.push(`የተማሪዎችን ውጤት መሙያ ለመመልከት ከታች ያለውን ኮርስ ይምረጡ፦`);
+    lines.push(``);
+
+    assignedCourses.slice(0, 12).forEach((course, idx) => {
+      const yr = course.academicYear || (course.schedule && course.schedule.includes('2018') ? '2018' : snapshot.meta.currentYear || '2019');
+      const sem = course.semester || (course.schedule && course.schedule.includes('2ኛ') ? '2' : snapshot.meta.currentSemester || '1');
+      const enrolled = snapshot.students.filter((s) => isStudentEnrolledInCourse(s, course));
+      const criteria = getCourseAssessmentItems(course);
+      let filledCount = 0;
+      enrolled.forEach((s) => {
+        const bd = resolveGradeBreakdown(snapshot.grades, s.uid, course.id, yr, sem, s.id);
+        const eff = getEffectiveGradeValues(bd, criteria);
+        if (eff.hasAny) filledCount += 1;
+      });
+      const progAm = course.program === 'Degree' ? 'ዲግሪ' : 'ዲፕሎማ';
+      const statusBadge = enrolled.length > 0 && filledCount === enrolled.length ? '✅' : filledCount > 0 ? '🟡' : '⏳';
+      lines.push(
+        `${idx + 1}. <b>${escapeHtml(course.name)}</b> (${escapeHtml(progAm)} · ${escapeHtml(yr)}/${escapeHtml(sem)}ኛ)\n   ${statusBadge} ተማሪዎች: <b>${filledCount}/${enrolled.length}</b> ተሞልቷል`
+      );
+      const shortName = course.name.length > 26 ? `${course.name.slice(0, 24)}…` : course.name;
+      keyboard.push([
+        {
+          text: `📝 ${shortName} (${filledCount}/${enrolled.length})`,
+          callback_data: `tgc:${cbKey}:${getCourseCallbackKey(course.id)}:0`
+        }
+      ]);
+    });
+  }
+
+  keyboard.push([
+    { text: '📅 የትምህርት ምደባ', callback_data: `tc:${cbKey}` },
+    { text: '🔒 ዝጋ (Lock)', callback_data: `tgl:${cbKey}` }
+  ]);
+
+  return {
+    htmlText: lines.join('\n'),
+    keyboard
+  };
+}
+
+export function buildTeacherCourseGradebookSheetMessage(
+  teacherName: string,
+  course: Course,
+  snapshot: SystemDataSnapshot,
+  requestedPage = 0,
+  now: Date = new Date()
+): { htmlText: string; keyboard: TelegramInlineButton[][] } {
+  const cbKey = getTeacherCallbackKey(teacherName);
+  const cKey = getCourseCallbackKey(course.id);
+  const assignedCourses = getCoursesAssignedToTeacher(teacherName, snapshot.courses, now);
+
+  const yr = course.academicYear || (course.schedule && course.schedule.includes('2018') ? '2018' : snapshot.meta.currentYear || '2019');
+  const sem = course.semester || (course.schedule && course.schedule.includes('2ኛ') ? '2' : snapshot.meta.currentSemester || '1');
+  const progAm = course.program === 'Degree' ? 'ዲግሪ (Degree)' : 'ዲፕሎማ (Diploma)';
+  const criteria = getCourseAssessmentItems(course);
+  const enrolled = sortStudentsByAmharicName(
+    snapshot.students.filter((s) => isStudentEnrolledInCourse(s, course))
+  );
+
+  let filledCount = 0;
+  let scoreSum = 0;
+  enrolled.forEach((s) => {
+    const bd = resolveGradeBreakdown(snapshot.grades, s.uid, course.id, yr, sem, s.id);
+    const eff = getEffectiveGradeValues(bd, criteria);
+    if (eff.hasAny) {
+      filledCount += 1;
+      scoreSum += eff.total;
+    }
+  });
+  const avgStr = filledCount > 0 ? (scoreSum / filledCount).toFixed(1) : '';
+  const criteriaSummary = criteria.map((c) => `${c.label}(${c.max})`).join(' · ');
+
+  const pageSize = criteria.length >= 6 ? 6 : 8;
+  const totalPages = Math.max(1, Math.ceil(enrolled.length / pageSize));
+  const safePage = Math.max(0, Math.min(totalPages - 1, Math.floor(requestedPage) || 0));
+  const startIdx = safePage * pageSize;
+  const pageStudents = enrolled.slice(startIdx, startIdx + pageSize);
+
+  const headerLines = [
+    `🏫 <b>የብርብር ከተማ ቃለ ሕይወት መጽሐፍ ቅዱስ ትምህርት ቤት</b>`,
+    `📝 <b>የመምህር ውጤት መሙያ (Gradebook Sheet)</b>`,
+    `━━━━━━━━━━━━━━━━━━━━`,
+    `👨‍🏫 <b>መምህር:</b> ${escapeHtml(teacherName)}`,
+    `📘 <b>ኮርስ:</b> ${escapeHtml(course.name)} (<code>${escapeHtml(course.id)}</code>)`,
+    `📅 <b>ዘመን:</b> ${escapeHtml(yr)} ዓ/ም — ${escapeHtml(sem)}ኛ ሴሚስተር · ${escapeHtml(progAm)}`,
+    `📊 <b>ምዘና:</b> <i>${escapeHtml(criteriaSummary)}</i>`,
+    `✅ <b>የተሞሉ:</b> ${filledCount}/${enrolled.length} | ⏳ <b>ቀሪ:</b> ${enrolled.length - filledCount}${avgStr ? ` | 📈 <b>አማካይ:</b> ${avgStr}%` : ''}`,
+    enrolled.length > 0
+      ? `📄 <b>ገጽ:</b> ${safePage + 1}/${totalPages} (ተማሪ ${startIdx + 1}–${startIdx + pageStudents.length} ከ${enrolled.length})`
+      : '',
+    `━━━━━━━━━━━━━━━━━━━━`
+  ].filter(Boolean);
+
+  const rowBlocks: string[] = [];
+  if (enrolled.length === 0) {
+    rowBlocks.push(`<i>በዚህ ኮርስ ውስጥ የተመዘገበ ተማሪ የለም።</i>`);
+  } else {
+    pageStudents.forEach((student, offset) => {
+      const num = startIdx + offset + 1;
+      const bd = resolveGradeBreakdown(snapshot.grades, student.uid, course.id, yr, sem, student.id);
+      const eff = getEffectiveGradeValues(bd, criteria);
+      const selectiveTag = student.studyMode === 'SELECTIVE' ? ' <i>[መርጦ]</i>' : '';
+      const hasCriterionBreakdown =
+        Boolean(bd) &&
+        criteria.some((item, cIdx) => getCriterionScore(bd, item.id, cIdx) > 0);
+
+      const lines = [
+        `<b>${num}. ${escapeHtml(student.name)}</b> (<code>${escapeHtml(student.id)}</code>)${selectiveTag}`
+      ];
+
+      if (hasCriterionBreakdown) {
+        const parts = criteria.map((item, cIdx) => {
+          const val = getCriterionScore(bd, item.id, cIdx);
+          const shortLabel = item.label.length > 10 ? `${item.label.slice(0, 9)}…` : item.label;
+          return `${escapeHtml(shortLabel)}: <code>${val}/${item.max}</code>`;
+        });
+        lines.push(`   ${parts.join(' · ')}`);
+      }
+
+      if (eff.hasAny) {
+        lines.push(
+          `   ✅ <b>ድምር:</b> <code>${eff.total.toFixed(1)}%</code> | <b>${escapeHtml(eff.letter)}</b> (${eff.points.toFixed(2)})`
+        );
+      } else {
+        lines.push(`   ⏳ <i>ውጤት አልተሞላም (Pending)</i>`);
+      }
+      rowBlocks.push(lines.join('\n'));
+    });
+  }
+
+  let fullText = [...headerLines, ...rowBlocks].join('\n');
+  while (fullText.length > 3850 && rowBlocks.length > 1) {
+    rowBlocks.pop();
+    fullText = [...headerLines, ...rowBlocks, '<i>...ቀጣዮቹን ተማሪዎች በቀጣይ ገጽ ይመልከቱ</i>'].join('\n');
+  }
+
+  const keyboard: TelegramInlineButton[][] = [];
+  if (totalPages > 1) {
+    const navRow: TelegramInlineButton[] = [];
+    if (safePage > 0) {
+      navRow.push({ text: '⬅️ ቀዳሚ', callback_data: `tgc:${cbKey}:${cKey}:${safePage - 1}` });
+    }
+    navRow.push({ text: `📄 ${safePage + 1}/${totalPages}`, callback_data: `tgc:${cbKey}:${cKey}:${safePage}` });
+    if (safePage < totalPages - 1) {
+      navRow.push({ text: 'ቀጣይ ➡️', callback_data: `tgc:${cbKey}:${cKey}:${safePage + 1}` });
+    }
+    keyboard.push(navRow);
+  }
+
+  keyboard.push([
+    { text: '🔄 አድስ', callback_data: `tgc:${cbKey}:${cKey}:${safePage}` },
+    { text: `📚 ኮርሶች (${assignedCourses.length})`, callback_data: `tg:${cbKey}` }
+  ]);
+  keyboard.push([
+    { text: '📅 የትምህርት ምደባ', callback_data: `tc:${cbKey}` },
+    { text: '🔒 ዝጋ (Lock)', callback_data: `tgl:${cbKey}` }
+  ]);
+
+  return {
+    htmlText: fullText,
+    keyboard
   };
 }
 
@@ -1551,8 +1920,12 @@ async function editTelegramReply(
   if (res.ok) {
     botRuntimeState.lastReplyAt = new Date().toISOString();
     botRuntimeState.lastReplyOk = true;
+    return true;
   }
-  return res.ok;
+  if (res.status === 400 && /message is not modified/i.test(res.description || '')) {
+    return true;
+  }
+  return false;
 }
 
 export function getTelegramWebhookSecretToken(botToken: string): string {
@@ -1579,6 +1952,7 @@ export async function handleTelegramUpdate(botToken: string, update: TelegramUpd
 
     if (data === 'sh:help') {
       pendingIdVerifications.delete(chatId);
+      clearTeacherAuthState(chatId);
       const welcome = buildWelcomeMessage();
       await sendTelegramReply(botToken, chatId, welcome.htmlText, welcome.keyboard);
       return;
@@ -1586,6 +1960,7 @@ export async function handleTelegramUpdate(botToken: string, update: TelegramUpd
 
     if (data.startsWith('sn:')) {
       pendingIdVerifications.delete(chatId);
+      clearTeacherAuthState(chatId);
       const progRaw = data.slice(3);
       const prog: 'ALL' | 'Degree' | 'Diploma' =
         progRaw === 'Degree' ? 'Degree' : progRaw === 'Diploma' ? 'Diploma' : 'ALL';
@@ -1597,14 +1972,98 @@ export async function handleTelegramUpdate(botToken: string, update: TelegramUpd
 
     if (data === 'tn:TEACHERS') {
       pendingIdVerifications.delete(chatId);
+      clearTeacherAuthState(chatId);
       const snapshot = await loadSystemDataSnapshot(true);
       const teacherNoticeReply = buildTeacherAnnouncementsMessage(snapshot);
       await sendTelegramReply(botToken, chatId, teacherNoticeReply.htmlText, teacherNoticeReply.keyboard);
       return;
     }
 
+    if (data.startsWith('tgl:')) {
+      pendingIdVerifications.delete(chatId);
+      clearTeacherAuthState(chatId, true);
+      const keyHash = data.slice(4);
+      const lockMsg = '🔒 <b>የውጤት መሙያ መስኮቱ ተቆልፏል።</b>\nእንደገና ለመክፈት የመምህር መግቢያ ቁልፍዎን ማስገባት ያስፈልጋል።';
+      const kb = [[{ text: '📅 ወደ መምህር ምደባ', callback_data: `tc:${keyHash}` }]];
+      if (msgId) {
+        const edited = await editTelegramReply(botToken, chatId, msgId, lockMsg, kb);
+        if (edited) return;
+      }
+      await sendTelegramReply(botToken, chatId, lockMsg, kb);
+      return;
+    }
+
+    if (data.startsWith('tg:') || data.startsWith('tgc:')) {
+      pendingIdVerifications.delete(chatId);
+      const parts = data.split(':');
+      const isCourseSheet = parts[0] === 'tgc';
+      const keyHash = parts[1] || '';
+      const courseHash = isCourseSheet ? parts[2] || '' : '';
+      const pageNum = isCourseSheet ? Math.max(0, Number.parseInt(parts[3] || '0', 10) || 0) : 0;
+
+      const snapshot = await loadSystemDataSnapshot(true);
+      if (snapshot.meta.systemLocked) {
+        clearTeacherAuthState(chatId, true);
+        await sendTelegramReply(botToken, chatId, '🔒 ሲስተሙ በዋና አድሚን ለጊዜው ተቆልፏል።');
+        return;
+      }
+
+      const allTeachers = collectAllTeacherNames(snapshot.teachers, snapshot.courses, snapshot.teacherProfiles);
+      const matchedTeacher = allTeachers.find((name) => getTeacherCallbackKey(name) === keyHash);
+      if (!matchedTeacher) {
+        await sendTelegramReply(
+          botToken,
+          chatId,
+          '⚠️ የመምህሩ ስም አልተገኘም። እባክዎ የመምህሩን ስም በአማርኛ ወይም በእንግሊዝኛ እንደገና ይጻፉ።'
+        );
+        return;
+      }
+
+      if (isTeacherAccountLocked(matchedTeacher, snapshot.userPasswords)) {
+        clearTeacherAuthState(chatId, true);
+        await sendTelegramReply(
+          botToken,
+          chatId,
+          '🔒 ይህ የመምህር መለያ በዋና አድሚን ለጊዜው ታግዷል። እባክዎ አስተዳደሩን ያነጋግሩ።'
+        );
+        return;
+      }
+
+      const verifiedSession = getVerifiedTeacherSession(chatId, matchedTeacher);
+      if (!verifiedSession) {
+        setPendingTeacherAuth(chatId, {
+          teacherName: matchedTeacher,
+          attempts: 0,
+          expiresAt: Date.now() + PENDING_VERIFICATION_TTL_MS,
+          ...(courseHash ? { targetCourseHash: courseHash, targetPage: pageNum } : {})
+        });
+        const prompt = buildTeacherPasskeyPromptMessage(matchedTeacher);
+        await sendTelegramReply(botToken, chatId, prompt.htmlText, prompt.keyboard);
+        return;
+      }
+
+      const assigned = getCoursesAssignedToTeacher(matchedTeacher, snapshot.courses);
+      let reply: { htmlText: string; keyboard: TelegramInlineButton[][] };
+      if (isCourseSheet && courseHash) {
+        const course = assigned.find((c) => getCourseCallbackKey(c.id) === courseHash);
+        reply = course
+          ? buildTeacherCourseGradebookSheetMessage(matchedTeacher, course, snapshot, pageNum)
+          : buildTeacherGradebookCourseListMessage(matchedTeacher, snapshot);
+      } else {
+        reply = buildTeacherGradebookCourseListMessage(matchedTeacher, snapshot);
+      }
+
+      if (msgId) {
+        const edited = await editTelegramReply(botToken, chatId, msgId, reply.htmlText, reply.keyboard);
+        if (edited) return;
+      }
+      await sendTelegramReply(botToken, chatId, reply.htmlText, reply.keyboard);
+      return;
+    }
+
     if (data.startsWith('tc:')) {
       pendingIdVerifications.delete(chatId);
+      clearTeacherAuthState(chatId);
       const keyHash = data.slice(3);
       const snapshot = await loadSystemDataSnapshot(true);
       const allTeachers = collectAllTeacherNames(snapshot.teachers, snapshot.courses, snapshot.teacherProfiles);
@@ -1627,6 +2086,7 @@ export async function handleTelegramUpdate(botToken: string, update: TelegramUpd
     }
 
     if (data.startsWith('sg:')) {
+      clearTeacherAuthState(chatId);
       const rest = data.slice(3);
       const lastColon = rest.lastIndexOf(':');
       const uidPrefix = lastColon >= 0 ? rest.slice(0, lastColon) : rest;
@@ -1684,6 +2144,7 @@ export async function handleTelegramUpdate(botToken: string, update: TelegramUpd
     normalizedGreeting === 'ሰላም'
   ) {
     pendingIdVerifications.delete(chatId);
+    clearTeacherAuthState(chatId);
     const welcome = buildWelcomeMessage();
     await sendTelegramReply(botToken, chatId, welcome.htmlText, welcome.keyboard);
     return;
@@ -1691,6 +2152,7 @@ export async function handleTelegramUpdate(botToken: string, update: TelegramUpd
 
   if (commandToken === '/cancel' || lower === 'cancel' || lower === 'ሰርዝ' || lower === 'ተው') {
     pendingIdVerifications.delete(chatId);
+    clearTeacherAuthState(chatId);
     await sendTelegramReply(
       botToken,
       chatId,
@@ -1714,6 +2176,7 @@ export async function handleTelegramUpdate(botToken: string, update: TelegramUpd
     lower === 'teacher notice'
   ) {
     pendingIdVerifications.delete(chatId);
+    clearTeacherAuthState(chatId);
     const snapshot = await loadSystemDataSnapshot(true);
     const teacherNotices = buildTeacherAnnouncementsMessage(snapshot);
     await sendTelegramReply(botToken, chatId, teacherNotices.htmlText, teacherNotices.keyboard);
@@ -1722,9 +2185,164 @@ export async function handleTelegramUpdate(botToken: string, update: TelegramUpd
 
   if (commandToken === '/notices' || commandToken === '/notice' || lower === 'ማሳወቂያ' || lower === 'ማሳወቂያዎች') {
     pendingIdVerifications.delete(chatId);
+    clearTeacherAuthState(chatId);
     const snapshot = await loadSystemDataSnapshot(true);
     const notices = buildAnnouncementsMessage(snapshot, 'ALL');
     await sendTelegramReply(botToken, chatId, notices.htmlText, notices.keyboard);
+    return;
+  }
+
+  if (
+    commandToken === '/gradebook' ||
+    commandToken === '/gradesheet' ||
+    commandToken === '/marklist' ||
+    lower === 'ውጤት መሙያ' ||
+    lower === 'የራሴ ውጤት መሙያ'
+  ) {
+    pendingIdVerifications.delete(chatId);
+    clearTeacherAuthState(chatId);
+    const snapshot = await loadSystemDataSnapshot(true);
+    if (snapshot.meta.systemLocked) {
+      await sendTelegramReply(botToken, chatId, '🔒 ሲስተሙ በዋና አድሚን ለጊዜው ተቆልፏል።');
+      return;
+    }
+
+    const argName = rawText
+      .replace(/^\/(?:gradebook|gradesheet|marklist)(?:@[a-z0-9_]+)?\b/i, '')
+      .replace(/^(?:የራሴ\s*)?ውጤት\s*መሙያ\b/i, '')
+      .trim();
+
+    if (argName.length >= 2) {
+      const matched = findMatchingTeachers(snapshot.teachers, snapshot.courses, snapshot.teacherProfiles, argName);
+      if (matched.length === 1) {
+        const tName = matched[0];
+        if (isTeacherAccountLocked(tName, snapshot.userPasswords)) {
+          await sendTelegramReply(botToken, chatId, '🔒 ይህ የመምህር መለያ በዋና አድሚን ለጊዜው ታግዷል።');
+          return;
+        }
+        if (getVerifiedTeacherSession(chatId, tName)) {
+          const listReply = buildTeacherGradebookCourseListMessage(tName, snapshot);
+          await sendTelegramReply(botToken, chatId, listReply.htmlText, listReply.keyboard);
+          return;
+        }
+        setPendingTeacherAuth(chatId, {
+          teacherName: tName,
+          attempts: 0,
+          expiresAt: Date.now() + PENDING_VERIFICATION_TTL_MS
+        });
+        const prompt = buildTeacherPasskeyPromptMessage(tName);
+        await sendTelegramReply(botToken, chatId, prompt.htmlText, prompt.keyboard);
+        return;
+      }
+      if (matched.length > 1) {
+        const buttons = matched.slice(0, 8).map((name) => [
+          { text: `📝 ${name}`, callback_data: `tg:${getTeacherCallbackKey(name)}` }
+        ]);
+        await sendTelegramReply(
+          botToken,
+          chatId,
+          `👨‍🏫 ከስምዎ ጋር የሚመሳሰሉ <b>${matched.length}</b> መምህራን ተገኝተዋል። እባክዎ ትክክለኛውን ስም ይምረጡ፦`,
+          buttons
+        );
+        return;
+      }
+    }
+
+    const activeSession = getVerifiedTeacherSession(chatId);
+    if (activeSession) {
+      if (isTeacherAccountLocked(activeSession.teacherName, snapshot.userPasswords)) {
+        clearTeacherAuthState(chatId, true);
+        await sendTelegramReply(botToken, chatId, '🔒 ይህ የመምህር መለያ በዋና አድሚን ለጊዜው ታግዷል።');
+        return;
+      }
+      const listReply = buildTeacherGradebookCourseListMessage(activeSession.teacherName, snapshot);
+      await sendTelegramReply(botToken, chatId, listReply.htmlText, listReply.keyboard);
+      return;
+    }
+
+    await sendTelegramReply(
+      botToken,
+      chatId,
+      '👨‍🏫 የራስዎን ውጤት መሙያ ለመመልከት መጀመሪያ ስምዎን ይጻፉ።'
+    );
+    return;
+  }
+
+  const activeTeacherAuth = getActivePendingTeacherAuth(chatId);
+  if (activeTeacherAuth && !rawText.startsWith('/')) {
+    const freshSnapshot = await loadSystemDataSnapshot(true);
+    if (freshSnapshot.meta.systemLocked) {
+      clearTeacherAuthState(chatId, true);
+      await sendTelegramReply(botToken, chatId, '🔒 ሲስተሙ በዋና አድሚን ለጊዜው ተቆልፏል።');
+      return;
+    }
+    if (isTeacherAccountLocked(activeTeacherAuth.teacherName, freshSnapshot.userPasswords)) {
+      clearTeacherAuthState(chatId, true);
+      await sendTelegramReply(
+        botToken,
+        chatId,
+        '🔒 ይህ የመምህር መለያ በዋና አድሚን ለጊዜው ታግዷል። እባክዎ አስተዳደሩን ያነጋግሩ።'
+      );
+      return;
+    }
+
+    const expectedKey = resolveTeacherPasskey(activeTeacherAuth.teacherName, freshSnapshot.userPasswords);
+    if (verifyTeacherPasskeyTimingSafe(rawText, expectedKey)) {
+      clearTeacherAuthState(chatId);
+      setVerifiedTeacherSession(chatId, activeTeacherAuth.teacherName);
+
+      const assigned = getCoursesAssignedToTeacher(activeTeacherAuth.teacherName, freshSnapshot.courses);
+      if (activeTeacherAuth.targetCourseHash) {
+        const targetCourse = assigned.find((c) => getCourseCallbackKey(c.id) === activeTeacherAuth.targetCourseHash);
+        if (targetCourse) {
+          const sheetReply = buildTeacherCourseGradebookSheetMessage(
+            activeTeacherAuth.teacherName,
+            targetCourse,
+            freshSnapshot,
+            activeTeacherAuth.targetPage || 0
+          );
+          await sendTelegramReply(botToken, chatId, sheetReply.htmlText, sheetReply.keyboard);
+          return;
+        }
+      }
+
+      if (assigned.length === 1) {
+        const sheetReply = buildTeacherCourseGradebookSheetMessage(
+          activeTeacherAuth.teacherName,
+          assigned[0],
+          freshSnapshot,
+          0
+        );
+        await sendTelegramReply(botToken, chatId, sheetReply.htmlText, sheetReply.keyboard);
+        return;
+      }
+
+      const listReply = buildTeacherGradebookCourseListMessage(activeTeacherAuth.teacherName, freshSnapshot);
+      await sendTelegramReply(botToken, chatId, listReply.htmlText, listReply.keyboard);
+      return;
+    }
+
+    const nextAttempts = activeTeacherAuth.attempts + 1;
+    if (nextAttempts >= 5) {
+      clearTeacherAuthState(chatId);
+      await sendTelegramReply(
+        botToken,
+        chatId,
+        '⚠️ ተደጋጋሚ የተሳሳተ የመግቢያ ቁልፍ ስላስገቡ ሂደቱ ተሰርዟል።'
+      );
+      return;
+    }
+
+    setPendingTeacherAuth(chatId, {
+      ...activeTeacherAuth,
+      attempts: nextAttempts,
+      expiresAt: Date.now() + PENDING_VERIFICATION_TTL_MS
+    });
+    await sendTelegramReply(
+      botToken,
+      chatId,
+      `❌ ያስገቡት የመምህር መግቢያ ቁልፍ ትክክል አይደለም (ሙከራ ${nextAttempts}/5)።\nእባክዎ ትክክለኛውን የመግቢያ ቁልፍ ይጻፉ ወይም ለመሰረዝ /cancel ይበሉ።`
+    );
     return;
   }
 
@@ -1736,6 +2354,7 @@ export async function handleTelegramUpdate(botToken: string, update: TelegramUpd
 
   if (isExplicitTeacherCommand) {
     pendingIdVerifications.delete(chatId);
+    clearTeacherAuthState(chatId);
     const matchedTeachers = findMatchingTeachers(
       snapshot.teachers,
       snapshot.courses,
