@@ -1581,7 +1581,9 @@ function sanitizeCourseExamPayload(exam: CourseExam): CourseExam {
     .slice(0, 100)
     .map((q, idx) => {
       const qType =
-        q.type === 'MCQ' || q.type === 'TRUE_FALSE' || q.type === 'SHORT_ANSWER' ? q.type : 'MCQ';
+        q.type === 'MCQ' || q.type === 'TRUE_FALSE' || q.type === 'MATCHING' || q.type === 'SHORT_ANSWER'
+          ? q.type
+          : 'MCQ';
       const pts = Number.isFinite(Number(q.points)) && Number(q.points) > 0 ? Math.min(1000, Number(q.points)) : 1;
       const outQ: ExamQuestionPublic = {
         id: String(q.id || `q_${idx + 1}`).replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 64),
@@ -1591,11 +1593,32 @@ function sanitizeCourseExamPayload(exam: CourseExam): CourseExam {
       };
       if (qType === 'MCQ' && Array.isArray(q.options)) {
         outQ.options = q.options.slice(0, 6).map((opt) => String(opt || '').trim().slice(0, 400));
+      } else if (qType === 'MATCHING') {
+        outQ.matchPrompts = Array.isArray(q.matchPrompts)
+          ? q.matchPrompts.slice(0, 12).map((p) => String(p || '').trim().slice(0, 400))
+          : [];
+        outQ.matchChoices = Array.isArray(q.matchChoices)
+          ? q.matchChoices.slice(0, 12).map((c) => String(c || '').trim().slice(0, 400))
+          : [];
       }
       return outQ;
     });
 
   const computedTotal = cleanQuestions.reduce((acc, q) => acc + q.points, 0);
+  const audienceMode =
+    exam.targetAudienceMode === 'SINGLE' || exam.targetAudienceMode === 'SELECTED'
+      ? exam.targetAudienceMode
+      : 'ALL';
+  const cleanTargetUids =
+    audienceMode === 'ALL' || !Array.isArray(exam.targetStudentUids)
+      ? []
+      : Array.from(
+          new Set(
+            exam.targetStudentUids
+              .map((u) => String(u || '').trim().slice(0, 128))
+              .filter(Boolean)
+          )
+        ).slice(0, 500);
 
   const out: CourseExam = {
     id: safeId,
@@ -1606,6 +1629,8 @@ function sanitizeCourseExamPayload(exam: CourseExam): CourseExam {
     semester: String(exam.semester || '1').slice(0, 8),
     teacherName: String(exam.teacherName || 'Instructor').trim().slice(0, 160) || 'Instructor',
     title: String(exam.title || 'ፈተና').trim().slice(0, 200) || 'ፈተና',
+    targetAudienceMode: audienceMode,
+    targetStudentUids: cleanTargetUids,
     targetCriterionId: String(exam.targetCriterionId || 'mid').trim().slice(0, 64) || 'mid',
     targetCriterionLabel: String(exam.targetCriterionLabel || 'ሚድ').trim().slice(0, 120) || 'ሚድ',
     targetCriterionMax: Math.min(100, Math.max(1, Number(exam.targetCriterionMax) || 30)),
@@ -1643,6 +1668,14 @@ function sanitizeCourseExamKeyPayload(
       entry.correctOptionIndex = Number.isInteger(idx) && idx >= 0 && idx < optCount ? idx : 0;
     } else if (q.type === 'TRUE_FALSE') {
       entry.correctBoolean = rawEntry.correctBoolean === false ? false : true;
+    } else if (q.type === 'MATCHING') {
+      const promptCount = q.matchPrompts?.length || 0;
+      const choiceCount = Math.max(1, q.matchChoices?.length || 1);
+      const rawIndices = Array.isArray(rawEntry.correctMatchIndices) ? rawEntry.correctMatchIndices : [];
+      entry.correctMatchIndices = Array.from({ length: promptCount }, (_, pi) => {
+        const idx = Number(rawIndices[pi]);
+        return Number.isInteger(idx) && idx >= 0 && idx < choiceCount ? idx : 0;
+      });
     } else if (q.type === 'SHORT_ANSWER') {
       entry.acceptedAnswers = Array.isArray(rawEntry.acceptedAnswers)
         ? rawEntry.acceptedAnswers.map((a: string) => String(a || '').trim().slice(0, 300)).filter(Boolean).slice(0, 20)
@@ -1665,17 +1698,25 @@ function sanitizeCourseExamKeyPayload(
   };
 }
 
+export function prepareCourseExamDocs(
+  exam: CourseExam,
+  answerKey: CourseExamAnswerKey
+): { exam: CourseExam; answerKey: CourseExamAnswerKey } {
+  const cleanExam = sanitizeCourseExamPayload(exam);
+  const cleanKey = sanitizeCourseExamKeyPayload(cleanExam, answerKey);
+  return { exam: cleanExam, answerKey: cleanKey };
+}
+
 export async function upsertCourseExamToFirestore(
   exam: CourseExam,
   answerKey: CourseExamAnswerKey
 ): Promise<{ success: boolean; exam: CourseExam; answerKey: CourseExamAnswerKey; error?: string }> {
-  const cleanExam = sanitizeCourseExamPayload(exam);
-  const cleanKey = sanitizeCourseExamKeyPayload(cleanExam, answerKey);
+  const { exam: cleanExam, answerKey: cleanKey } = prepareCourseExamDocs(exam, answerKey);
   try {
-    await Promise.all([
-      setDoc(doc(db, 'course_exams', cleanExam.id), sanitizeForFirestore(cleanExam)),
-      setDoc(doc(db, 'course_exam_keys', cleanExam.id), sanitizeForFirestore(cleanKey))
-    ]);
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'course_exams', cleanExam.id), sanitizeForFirestore(cleanExam));
+    batch.set(doc(db, 'course_exam_keys', cleanExam.id), sanitizeForFirestore(cleanKey));
+    await batch.commit();
     return { success: true, exam: cleanExam, answerKey: cleanKey };
   } catch (e: any) {
     handleFirestoreError(e, OperationType.WRITE, `course_exams/${cleanExam.id}`);
@@ -1683,13 +1724,41 @@ export async function upsertCourseExamToFirestore(
   }
 }
 
+export async function updateCourseExamPublishedToFirestore(
+  exam: CourseExam
+): Promise<{ success: boolean; error?: string }> {
+  const cleanExam = sanitizeCourseExamPayload(exam);
+  const path = `course_exams/${cleanExam.id}`;
+  try {
+    await updateDoc(doc(db, 'course_exams', cleanExam.id), {
+      published: Boolean(cleanExam.published),
+      updatedAtIso: cleanExam.updatedAtIso,
+      updatedAtMs: cleanExam.updatedAtMs
+    });
+    return { success: true };
+  } catch (e: any) {
+    const msg = e?.message || String(e);
+    if (msg.includes('not-found') || e?.code === 'not-found') {
+      try {
+        await setDoc(doc(db, 'course_exams', cleanExam.id), sanitizeForFirestore(cleanExam));
+        return { success: true };
+      } catch (innerErr: any) {
+        handleFirestoreError(innerErr, OperationType.WRITE, path);
+        return { success: false, error: innerErr?.message || String(innerErr) };
+      }
+    }
+    handleFirestoreError(e, OperationType.UPDATE, path);
+    return { success: false, error: msg };
+  }
+}
+
 export async function deleteCourseExamFromFirestore(examId: string): Promise<{ success: boolean; error?: string }> {
   const safeId = examId.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 128);
   try {
-    await Promise.allSettled([
-      deleteDoc(doc(db, 'course_exams', safeId)),
-      deleteDoc(doc(db, 'course_exam_keys', safeId))
-    ]);
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'course_exams', safeId));
+    batch.delete(doc(db, 'course_exam_keys', safeId));
+    await batch.commit();
     return { success: true };
   } catch (e: any) {
     handleFirestoreError(e, OperationType.DELETE, `course_exams/${safeId}`);
@@ -1796,6 +1865,35 @@ export async function upsertExamSubmissionToFirestore(
     return { success: true };
   } catch (e: any) {
     handleFirestoreError(e, OperationType.WRITE, path);
+    return { success: false, error: e?.message || String(e) };
+  }
+}
+
+export async function batchUpsertExamSubmissionsToFirestore(
+  submissions: ExamSubmission[]
+): Promise<{ success: boolean; error?: string }> {
+  if (submissions.length === 0) return { success: true };
+  try {
+    const CHUNK_SIZE = 400;
+    const chunks: ExamSubmission[][] = [];
+    for (let i = 0; i < submissions.length; i += CHUNK_SIZE) {
+      chunks.push(submissions.slice(i, i + CHUNK_SIZE));
+    }
+    await Promise.all(
+      chunks.map(async (chunk) => {
+        const batch = writeBatch(db);
+        for (const sub of chunk) {
+          const safeId = String(sub.id || `${sub.examId}__${sub.studentUid}`)
+            .replace(/[^a-zA-Z0-9_\-]/g, '_')
+            .slice(0, 128);
+          batch.set(doc(db, 'exam_submissions', safeId), sanitizeForFirestore({ ...sub, id: safeId }));
+        }
+        await batch.commit();
+      })
+    );
+    return { success: true };
+  } catch (e: any) {
+    handleFirestoreError(e, OperationType.WRITE, 'exam_submissions');
     return { success: false, error: e?.message || String(e) };
   }
 }

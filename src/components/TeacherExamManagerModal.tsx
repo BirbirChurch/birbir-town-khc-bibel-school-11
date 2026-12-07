@@ -45,12 +45,14 @@ import type {
   Student
 } from '../types.ts';
 import {
+  batchUpsertExamSubmissionsToFirestore,
   deleteCourseExamFromFirestore,
   deleteExamSubmissionFromFirestore,
   fetchCourseExamKeysByIds,
+  prepareCourseExamDocs,
   syncGradesToFirestore,
-  upsertCourseExamToFirestore,
-  upsertExamSubmissionToFirestore
+  updateCourseExamPublishedToFirestore,
+  upsertCourseExamToFirestore
 } from '../services/firebaseSync.ts';
 import {
   buildCourseGradeKeysForStudent,
@@ -99,7 +101,7 @@ interface TeacherExamManagerModalProps {
   currentYear: string;
   currentSemester: string;
   onSaveGrades: (updatedGrades: Record<string, GradeBreakdown>) => void;
-  onExamSaved: (exam: CourseExam, answerKey: CourseExamAnswerKey) => void;
+  onExamSaved: (exam: CourseExam, answerKey?: CourseExamAnswerKey) => void;
   onExamDeleted: (examId: string) => void;
   onExamKeysLoaded: (keys: Record<string, CourseExamAnswerKey>) => void;
   onSubmissionUpserted: (sub: ExamSubmission) => void;
@@ -124,6 +126,345 @@ function makeEmptyQuestion(idx: number): EditableQuestionDraft {
     explanation: ''
   };
 }
+
+interface QuestionEditorCardProps {
+  q: EditableQuestionDraft;
+  qIdx: number;
+  canRemove: boolean;
+  t: (am: string, en: string) => string;
+  onQuestionChange: (idx: number, patch: Partial<EditableQuestionDraft>) => void;
+  onRemoveQuestion: (idx: number) => void;
+  onOptionChange: (qIdx: number, optIdx: number, value: string) => void;
+  onAddOption: (qIdx: number) => void;
+  onRemoveOption: (qIdx: number, optIdx: number) => void;
+  onMatchChoiceChange: (qIdx: number, cIdx: number, value: string) => void;
+  onAddMatchChoice: (qIdx: number) => void;
+  onRemoveMatchChoice: (qIdx: number, cIdx: number) => void;
+  onMatchPromptChange: (qIdx: number, pIdx: number, value: string) => void;
+  onAddMatchPrompt: (qIdx: number) => void;
+  onRemoveMatchPrompt: (qIdx: number, pIdx: number) => void;
+  onMatchCorrectIndexChange: (qIdx: number, pIdx: number, choiceIdx: number) => void;
+}
+
+const QuestionEditorCard = React.memo<QuestionEditorCardProps>(({
+  q,
+  qIdx,
+  canRemove,
+  t,
+  onQuestionChange,
+  onRemoveQuestion,
+  onOptionChange,
+  onAddOption,
+  onRemoveOption,
+  onMatchChoiceChange,
+  onAddMatchChoice,
+  onRemoveMatchChoice,
+  onMatchPromptChange,
+  onAddMatchPrompt,
+  onRemoveMatchPrompt,
+  onMatchCorrectIndexChange
+}) => (
+  <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs space-y-3">
+    <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="px-2.5 py-1 rounded-lg bg-emerald-900 text-white text-xs font-black font-mono">
+          #{qIdx + 1}
+        </span>
+        <select
+          value={q.type}
+          onChange={(e) => onQuestionChange(qIdx, { type: e.target.value as ExamQuestionType })}
+          className="px-2.5 py-1.5 rounded-xl border border-slate-300 bg-slate-50 text-xs font-bold text-slate-800 cursor-pointer"
+        >
+          <option value="MCQ">{t('ባለብዙ ምርጫ (Multiple Choice)', 'Multiple Choice')}</option>
+          <option value="TRUE_FALSE">{t('እውነት / ሐሰት (True / False)', 'True / False')}</option>
+          <option value="MATCHING">{t('አዛምድ (Matching)', 'Matching')}</option>
+          <option value="SHORT_ANSWER">{t('አጭር መልስ ስጥ (Short Answer)', 'Short Answer')}</option>
+        </select>
+      </div>
+
+      <div className="flex items-center gap-2">
+        <label className="text-xs font-bold text-slate-600">{t('ነጥብ:', 'Pts:')}</label>
+        <input
+          type="number"
+          min="0.5"
+          max="100"
+          step="0.5"
+          value={q.points}
+          onChange={(e) =>
+            onQuestionChange(qIdx, { points: Math.max(0.5, Number(e.target.value) || 1) })
+          }
+          className="w-20 px-2 py-1 rounded-xl border border-slate-300 text-center font-mono text-xs font-black"
+        />
+        {canRemove && (
+          <button
+            type="button"
+            onClick={() => onRemoveQuestion(qIdx)}
+            className="p-1.5 rounded-xl text-rose-600 hover:bg-rose-50 cursor-pointer"
+            title={t('ጥያቄውን ሰርዝ', 'Remove Question')}
+          >
+            <Trash2 className="w-4 h-4" />
+          </button>
+        )}
+      </div>
+    </div>
+
+    <div>
+      <input
+        type="text"
+        value={q.prompt}
+        onChange={(e) => onQuestionChange(qIdx, { prompt: e.target.value })}
+        required
+        placeholder={t(`የጥያቄ #${qIdx + 1} ጽሑፍ እዚህ ይጻፉ...`, `Enter Question #${qIdx + 1} prompt...`)}
+        className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-xs sm:text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-700"
+      />
+    </div>
+
+    {q.type === 'MCQ' && (
+      <div className="space-y-2 bg-slate-50/80 p-3 rounded-xl border border-slate-200/80">
+        <div className="flex items-center justify-between">
+          <span className="text-[11px] font-bold text-slate-700">
+            {t('ምርጫዎች (ትክክለኛውን መልስ ✓ ይምረጡ)', 'Options (select the ✓ correct answer)')}
+          </span>
+          {q.options.length < 6 && (
+            <button
+              type="button"
+              onClick={() => onAddOption(qIdx)}
+              className="text-[11px] font-bold text-emerald-800 hover:underline cursor-pointer"
+            >
+              {t('+ ምርጫ ጨምር', '+ Add Option')}
+            </button>
+          )}
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          {q.options.map((opt, optIdx) => {
+            const isCorrectOpt = q.correctOptionIndex === optIdx;
+            return (
+              <div
+                key={optIdx}
+                className={`flex items-center gap-2 p-1.5 rounded-xl border ${
+                  isCorrectOpt
+                    ? 'bg-emerald-50 border-emerald-500 ring-1 ring-emerald-400'
+                    : 'bg-white border-slate-300'
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => onQuestionChange(qIdx, { correctOptionIndex: optIdx })}
+                  className={`w-7 h-7 rounded-lg text-xs font-black flex items-center justify-center shrink-0 cursor-pointer ${
+                    isCorrectOpt
+                      ? 'bg-emerald-700 text-white'
+                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                  }`}
+                  title={t('ትክክለኛ መልስ አድርግ', 'Mark as correct answer')}
+                >
+                  {isCorrectOpt ? '✓' : String.fromCharCode(65 + optIdx)}
+                </button>
+                <input
+                  type="text"
+                  value={opt}
+                  onChange={(e) => onOptionChange(qIdx, optIdx, e.target.value)}
+                  placeholder={t(
+                    `ምርጫ ${String.fromCharCode(65 + optIdx)}`,
+                    `Option ${String.fromCharCode(65 + optIdx)}`
+                  )}
+                  className="flex-1 min-w-0 bg-transparent text-xs font-medium text-slate-900 focus:outline-none"
+                />
+                {q.options.length > 2 && (
+                  <button
+                    type="button"
+                    onClick={() => onRemoveOption(qIdx, optIdx)}
+                    className="p-1 text-slate-400 hover:text-rose-600 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    )}
+
+    {q.type === 'TRUE_FALSE' && (
+      <div className="flex flex-wrap items-center gap-2 bg-slate-50 p-3 rounded-xl border border-slate-200">
+        <span className="text-xs font-bold text-slate-700 mr-2">
+          {t('ትክክለኛ መልስ:', 'Correct Answer Key:')}
+        </span>
+        <button
+          type="button"
+          onClick={() => onQuestionChange(qIdx, { correctBoolean: true })}
+          className={`px-4 py-1.5 rounded-xl text-xs font-black border cursor-pointer ${
+            q.correctBoolean
+              ? 'bg-emerald-700 text-white border-emerald-700'
+              : 'bg-white text-slate-700 border-slate-300'
+          }`}
+        >
+          ✓ {t('እውነት (True)', 'True')}
+        </button>
+        <button
+          type="button"
+          onClick={() => onQuestionChange(qIdx, { correctBoolean: false })}
+          className={`px-4 py-1.5 rounded-xl text-xs font-black border cursor-pointer ${
+            !q.correctBoolean
+              ? 'bg-emerald-700 text-white border-emerald-700'
+              : 'bg-white text-slate-700 border-slate-300'
+          }`}
+        >
+          ✓ {t('ሐሰት (False)', 'False')}
+        </button>
+      </div>
+    )}
+
+    {q.type === 'MATCHING' && (
+      <div className="bg-slate-50/80 p-3 rounded-xl border border-slate-200 space-y-3">
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-black text-indigo-900">
+              {t('ረድፍ «ለ» — የመልስ ምርጫዎች (Column B Choices)', 'Column B — Answer Choices')}
+            </span>
+            {q.matchChoices.length < 12 && (
+              <button
+                type="button"
+                onClick={() => onAddMatchChoice(qIdx)}
+                className="text-[11px] font-bold text-indigo-700 hover:underline cursor-pointer"
+              >
+                {t('+ ምርጫ ጨምር', '+ Add Choice')}
+              </button>
+            )}
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            {q.matchChoices.map((chVal, cIdx) => (
+              <div
+                key={cIdx}
+                className="flex items-center gap-1.5 bg-white border border-indigo-200 rounded-xl p-1.5"
+              >
+                <span className="w-6 h-6 rounded-lg bg-indigo-700 text-white text-[11px] font-black flex items-center justify-center shrink-0">
+                  {String.fromCharCode(65 + cIdx)}
+                </span>
+                <input
+                  type="text"
+                  value={chVal}
+                  onChange={(e) => onMatchChoiceChange(qIdx, cIdx, e.target.value)}
+                  placeholder={t(
+                    `ምርጫ ${String.fromCharCode(65 + cIdx)}...`,
+                    `Choice ${String.fromCharCode(65 + cIdx)}...`
+                  )}
+                  className="flex-1 min-w-0 bg-transparent text-xs font-medium text-slate-900 focus:outline-none"
+                />
+                {q.matchChoices.length > 2 && (
+                  <button
+                    type="button"
+                    onClick={() => onRemoveMatchChoice(qIdx, cIdx)}
+                    className="p-1 text-slate-400 hover:text-rose-600 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div className="space-y-1.5 pt-2 border-t border-slate-200">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-black text-emerald-900">
+              {t('ረድፍ «ሀ» እና ትክክለኛ ተዛማጅ ቁልፍ (Column A → Key)', 'Column A Prompts & Correct Match Key')}
+            </span>
+            {q.matchPrompts.length < 12 && (
+              <button
+                type="button"
+                onClick={() => onAddMatchPrompt(qIdx)}
+                className="text-[11px] font-bold text-emerald-800 hover:underline cursor-pointer"
+              >
+                {t('+ ጥያቄ ጨምር', '+ Add Prompt Row')}
+              </button>
+            )}
+          </div>
+          <div className="space-y-2">
+            {q.matchPrompts.map((pVal, pIdx) => {
+              const mappedChoice = q.correctMatchIndices[pIdx] ?? 0;
+              return (
+                <div
+                  key={pIdx}
+                  className="flex flex-col sm:flex-row sm:items-center gap-2 bg-white border border-slate-300 rounded-xl p-2"
+                >
+                  <span className="w-6 h-6 rounded-lg bg-emerald-100 text-emerald-900 text-xs font-mono font-black flex items-center justify-center shrink-0">
+                    {pIdx + 1}
+                  </span>
+                  <input
+                    type="text"
+                    value={pVal}
+                    onChange={(e) => onMatchPromptChange(qIdx, pIdx, e.target.value)}
+                    placeholder={t(`የ«ሀ» ጥያቄ #${pIdx + 1}...`, `Column A item #${pIdx + 1}...`)}
+                    className="flex-1 min-w-0 text-xs font-semibold text-slate-900 bg-transparent focus:outline-none"
+                  />
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span className="text-[11px] font-bold text-slate-500">→</span>
+                    <select
+                      value={String(mappedChoice)}
+                      onChange={(e) =>
+                        onMatchCorrectIndexChange(qIdx, pIdx, Number(e.target.value))
+                      }
+                      className="px-2.5 py-1.5 rounded-lg border border-emerald-400 bg-emerald-50 text-xs font-bold text-emerald-950 cursor-pointer"
+                    >
+                      {q.matchChoices.map((chText, cIdx) => (
+                        <option key={cIdx} value={String(cIdx)}>
+                          {String.fromCharCode(65 + cIdx)}.{' '}
+                          {chText.trim() ||
+                            t(
+                              `ምርጫ ${String.fromCharCode(65 + cIdx)}`,
+                              `Choice ${String.fromCharCode(65 + cIdx)}`
+                            )}
+                        </option>
+                      ))}
+                    </select>
+                    {q.matchPrompts.length > 2 && (
+                      <button
+                        type="button"
+                        onClick={() => onRemoveMatchPrompt(qIdx, pIdx)}
+                        className="p-1 text-slate-400 hover:text-rose-600 cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    )}
+
+    {q.type === 'SHORT_ANSWER' && (
+      <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 space-y-1.5">
+        <label className="block text-[11px] font-bold text-slate-700">
+          {t(
+            'ትክክለኛ መልሶች (ተቀባይነት ያላቸውን አማራጮች በሰሚኮሎን ; ወይም ኮማ መለየት ይችላሉ)',
+            'Accepted Answer Keys (separate multiple accepted answers with ; or ,)'
+          )}
+        </label>
+        <input
+          type="text"
+          value={q.acceptedAnswersRaw}
+          onChange={(e) => onQuestionChange(qIdx, { acceptedAnswersRaw: e.target.value })}
+          placeholder={t('ለምሳሌ፦ ጳውሎስ; ቅዱስ ጳውሎስ; Paul', 'e.g. Paul; Apostle Paul')}
+          className="w-full px-3 py-2 rounded-xl border border-emerald-300 bg-white text-xs font-bold text-emerald-950 focus:outline-none focus:ring-2 focus:ring-emerald-700"
+        />
+      </div>
+    )}
+
+    <div>
+      <input
+        type="text"
+        value={q.explanation}
+        onChange={(e) => onQuestionChange(qIdx, { explanation: e.target.value })}
+        placeholder={t('ማብራሪያ / የመጽሐፍ ቅዱስ ጥቅስ (አማራጭ)', 'Answer explanation or Bible verse (optional)')}
+        className="w-full px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-[11px] text-slate-700 focus:outline-none focus:ring-1 focus:ring-emerald-600"
+      />
+    </div>
+  </div>
+));
 
 export const TeacherExamManagerModal: React.FC<TeacherExamManagerModalProps> = ({
   course,
@@ -165,7 +506,6 @@ export const TeacherExamManagerModal: React.FC<TeacherExamManagerModalProps> = (
   );
   const [inspectingSubmission, setInspectingSubmission] = useState<ExamSubmission | null>(null);
   const [isLoadingKeys, setIsLoadingKeys] = useState(false);
-  const [isSavingExam, setIsSavingExam] = useState(false);
   const [isSyncingGrades, setIsSyncingGrades] = useState(false);
 
   // Excel / Word exam importer state
@@ -401,11 +741,18 @@ export const TeacherExamManagerModal: React.FC<TeacherExamManagerModalProps> = (
     setActiveTab('BUILDER');
   };
 
-  const handleQuestionChange = (idx: number, patch: Partial<EditableQuestionDraft>) => {
-    setQuestions((prev) => prev.map((q, i) => (i === idx ? { ...q, ...patch } : q)));
-  };
+  const handleQuestionChange = React.useCallback(
+    (idx: number, patch: Partial<EditableQuestionDraft>) => {
+      setQuestions((prev) => prev.map((q, i) => (i === idx ? { ...q, ...patch } : q)));
+    },
+    []
+  );
 
-  const handleOptionChange = (qIdx: number, optIdx: number, value: string) => {
+  const handleRemoveQuestion = React.useCallback((idx: number) => {
+    setQuestions((prev) => (prev.length > 1 ? prev.filter((_, i) => i !== idx) : prev));
+  }, []);
+
+  const handleOptionChange = React.useCallback((qIdx: number, optIdx: number, value: string) => {
     setQuestions((prev) =>
       prev.map((q, i) => {
         if (i !== qIdx) return q;
@@ -414,18 +761,18 @@ export const TeacherExamManagerModal: React.FC<TeacherExamManagerModalProps> = (
         return { ...q, options: nextOpts };
       })
     );
-  };
+  }, []);
 
-  const handleAddOption = (qIdx: number) => {
+  const handleAddOption = React.useCallback((qIdx: number) => {
     setQuestions((prev) =>
       prev.map((q, i) => {
         if (i !== qIdx || q.options.length >= 6) return q;
         return { ...q, options: [...q.options, ''] };
       })
     );
-  };
+  }, []);
 
-  const handleRemoveOption = (qIdx: number, optIdx: number) => {
+  const handleRemoveOption = React.useCallback((qIdx: number, optIdx: number) => {
     setQuestions((prev) =>
       prev.map((q, i) => {
         if (i !== qIdx || q.options.length <= 2) return q;
@@ -440,45 +787,54 @@ export const TeacherExamManagerModal: React.FC<TeacherExamManagerModalProps> = (
         };
       })
     );
-  };
+  }, []);
 
-  const handleMatchPromptChange = (qIdx: number, pIdx: number, value: string) => {
-    setQuestions((prev) =>
-      prev.map((q, i) => {
-        if (i !== qIdx) return q;
-        const nextPrompts = [...q.matchPrompts];
-        nextPrompts[pIdx] = value;
-        return { ...q, matchPrompts: nextPrompts };
-      })
-    );
-  };
+  const handleMatchPromptChange = React.useCallback(
+    (qIdx: number, pIdx: number, value: string) => {
+      setQuestions((prev) =>
+        prev.map((q, i) => {
+          if (i !== qIdx) return q;
+          const nextPrompts = [...q.matchPrompts];
+          nextPrompts[pIdx] = value;
+          return { ...q, matchPrompts: nextPrompts };
+        })
+      );
+    },
+    []
+  );
 
-  const handleMatchChoiceChange = (qIdx: number, cIdx: number, value: string) => {
-    setQuestions((prev) =>
-      prev.map((q, i) => {
-        if (i !== qIdx) return q;
-        const nextChoices = [...q.matchChoices];
-        nextChoices[cIdx] = value;
-        return { ...q, matchChoices: nextChoices };
-      })
-    );
-  };
+  const handleMatchChoiceChange = React.useCallback(
+    (qIdx: number, cIdx: number, value: string) => {
+      setQuestions((prev) =>
+        prev.map((q, i) => {
+          if (i !== qIdx) return q;
+          const nextChoices = [...q.matchChoices];
+          nextChoices[cIdx] = value;
+          return { ...q, matchChoices: nextChoices };
+        })
+      );
+    },
+    []
+  );
 
-  const handleMatchCorrectIndexChange = (qIdx: number, pIdx: number, choiceIdx: number) => {
-    setQuestions((prev) =>
-      prev.map((q, i) => {
-        if (i !== qIdx) return q;
-        const nextIndices = Array.from(
-          { length: q.matchPrompts.length },
-          (_, k) => q.correctMatchIndices[k] ?? 0
-        );
-        nextIndices[pIdx] = choiceIdx;
-        return { ...q, correctMatchIndices: nextIndices };
-      })
-    );
-  };
+  const handleMatchCorrectIndexChange = React.useCallback(
+    (qIdx: number, pIdx: number, choiceIdx: number) => {
+      setQuestions((prev) =>
+        prev.map((q, i) => {
+          if (i !== qIdx) return q;
+          const nextIndices = Array.from(
+            { length: q.matchPrompts.length },
+            (_, k) => q.correctMatchIndices[k] ?? 0
+          );
+          nextIndices[pIdx] = choiceIdx;
+          return { ...q, correctMatchIndices: nextIndices };
+        })
+      );
+    },
+    []
+  );
 
-  const handleAddMatchPrompt = (qIdx: number) => {
+  const handleAddMatchPrompt = React.useCallback((qIdx: number) => {
     setQuestions((prev) =>
       prev.map((q, i) => {
         if (i !== qIdx || q.matchPrompts.length >= 12) return q;
@@ -497,9 +853,9 @@ export const TeacherExamManagerModal: React.FC<TeacherExamManagerModalProps> = (
         };
       })
     );
-  };
+  }, []);
 
-  const handleRemoveMatchPrompt = (qIdx: number, pIdx: number) => {
+  const handleRemoveMatchPrompt = React.useCallback((qIdx: number, pIdx: number) => {
     setQuestions((prev) =>
       prev.map((q, i) => {
         if (i !== qIdx || q.matchPrompts.length <= 2) return q;
@@ -510,18 +866,18 @@ export const TeacherExamManagerModal: React.FC<TeacherExamManagerModalProps> = (
         };
       })
     );
-  };
+  }, []);
 
-  const handleAddMatchChoice = (qIdx: number) => {
+  const handleAddMatchChoice = React.useCallback((qIdx: number) => {
     setQuestions((prev) =>
       prev.map((q, i) => {
         if (i !== qIdx || q.matchChoices.length >= 12) return q;
         return { ...q, matchChoices: [...q.matchChoices, ''] };
       })
     );
-  };
+  }, []);
 
-  const handleRemoveMatchChoice = (qIdx: number, cIdx: number) => {
+  const handleRemoveMatchChoice = React.useCallback((qIdx: number, cIdx: number) => {
     setQuestions((prev) =>
       prev.map((q, i) => {
         if (i !== qIdx || q.matchChoices.length <= 2) return q;
@@ -534,9 +890,9 @@ export const TeacherExamManagerModal: React.FC<TeacherExamManagerModalProps> = (
         return { ...q, matchChoices: nextChoices, correctMatchIndices: nextIndices };
       })
     );
-  };
+  }, []);
 
-  const handleSaveExam = async (e: React.FormEvent) => {
+  const handleSaveExam = (e: React.FormEvent) => {
     e.preventDefault();
     const cleanTitle = title.trim();
     if (!cleanTitle) {
@@ -788,69 +1144,69 @@ export const TeacherExamManagerModal: React.FC<TeacherExamManagerModalProps> = (
       updatedAtMs: now
     };
 
-    setIsSavingExam(true);
-    const res = await upsertCourseExamToFirestore(examDoc, keyDoc);
-    setIsSavingExam(false);
+    const { exam: cleanExam, answerKey: cleanKey } = prepareCourseExamDocs(examDoc, keyDoc);
 
-    onExamSaved(res.exam, res.answerKey);
-    setSelectedResultsExamId(res.exam.id);
+    // Optimistically update local state & localStorage immediately (0ms UI acceptance)
+    onExamSaved(cleanExam, cleanKey);
+    setSelectedResultsExamId(cleanExam.id);
     setActiveTab('LIST');
 
-    if (res.success) {
-      showNotify(
-        published
-          ? t(
-              `✅ ፈተናው «${res.exam.title}» ከነመልሱ ተቀምጦ ለተማሪዎች ተከፍቷል!`,
-              `✅ Exam "${res.exam.title}" saved with answer key and published to students!`
-            )
-          : t(
-              `📝 ፈተናው «${res.exam.title}» እንደ ረቂቅ (Draft) ተቀምጧል።`,
-              `📝 Exam "${res.exam.title}" saved as draft.`
-            ),
-        'success'
-      );
-    } else {
-      showNotify(
-        t(
-          `ፈተናው በአካባቢ ተቀምጧል (Cloud note: ${res.error || 'offline'})`,
-          `Saved locally (Cloud note: ${res.error || 'offline'})`
-        ),
-        'warning'
-      );
-    }
+    showNotify(
+      published
+        ? t(
+            `✅ ፈተናው «${cleanExam.title}» ከነመልሱ ወዲያውኑ ተቀምጦ ለተማሪዎች ተከፍቷል!`,
+            `✅ Exam "${cleanExam.title}" accepted, saved with answer key, and published!`
+          )
+        : t(
+            `📝 ፈተናው «${cleanExam.title}» እንደ ረቂቅ (Draft) ተቀምጧል።`,
+            `📝 Exam "${cleanExam.title}" saved as draft.`
+          ),
+      'success'
+    );
+
+    // Persist atomically to Firestore in background without blocking teacher input
+    void upsertCourseExamToFirestore(cleanExam, cleanKey).then((res) => {
+      if (!res.success && res.error) {
+        showNotify(
+          t(
+            `ፈተናው በአካባቢ ተቀምጧል (Cloud sync note: ${res.error})`,
+            `Saved locally (Cloud sync note: ${res.error})`
+          ),
+          'warning'
+        );
+      }
+    });
   };
 
-  const handleTogglePublish = async (exam: CourseExam) => {
-    let keyObj = examKeysByExamId[exam.id];
-    if (!keyObj) {
-      const fetched = await fetchCourseExamKeysByIds([exam.id]);
-      if (Object.keys(fetched).length > 0) onExamKeysLoaded(fetched);
-      keyObj = fetched[exam.id];
-    }
-    if (!keyObj) {
-      showNotify(
-        t('የፈተናው መልስ ቁልፍ ከክላውድ ገና አልተጫነም፤ እባክዎ ፈተናውን ከፍተው ያስቀምጡ።', 'Answer key missing; open editor and save exam.'),
-        'warning'
-      );
-      return;
-    }
+  const handleTogglePublish = (exam: CourseExam) => {
+    const now = Date.now();
     const updated: CourseExam = {
       ...exam,
       published: !exam.published,
-      updatedAtIso: new Date().toISOString(),
-      updatedAtMs: Date.now()
+      updatedAtIso: new Date(now).toISOString(),
+      updatedAtMs: now
     };
-    const res = await upsertCourseExamToFirestore(updated, keyObj);
-    onExamSaved(res.exam, res.answerKey);
+    onExamSaved(updated);
     showNotify(
       updated.published
         ? t(`ፈተናው «${updated.title}» ለተማሪዎች ተከፍቷል!`, `Exam "${updated.title}" published!`)
         : t(`ፈተናው «${updated.title}» ተዘግቷል።`, `Exam "${updated.title}" unpublished.`),
       updated.published ? 'success' : 'info'
     );
+    void updateCourseExamPublishedToFirestore(updated).then((res) => {
+      if (!res.success && res.error) {
+        showNotify(
+          t(
+            `ለውጡ በአካባቢ ተቀምጧል (Cloud sync note: ${res.error})`,
+            `Updated locally (Cloud sync note: ${res.error})`
+          ),
+          'warning'
+        );
+      }
+    });
   };
 
-  const handleDeleteExam = async (exam: CourseExam) => {
+  const handleDeleteExam = (exam: CourseExam) => {
     if (
       !window.confirm(
         t(
@@ -861,9 +1217,16 @@ export const TeacherExamManagerModal: React.FC<TeacherExamManagerModalProps> = (
     ) {
       return;
     }
-    await deleteCourseExamFromFirestore(exam.id);
     onExamDeleted(exam.id);
     showNotify(t('ፈተናው ተሰርዟል።', 'Exam deleted.'), 'info');
+    void deleteCourseExamFromFirestore(exam.id).then((res) => {
+      if (!res.success && res.error) {
+        showNotify(
+          t(`ከአካባቢ ተሰርዟል (Cloud note: ${res.error})`, `Deleted locally (Cloud note: ${res.error})`),
+          'warning'
+        );
+      }
+    });
   };
 
   const selectedResultsExam =
@@ -928,6 +1291,7 @@ export const TeacherExamManagerModal: React.FC<TeacherExamManagerModalProps> = (
     const targetYear = exam.academicYear || course.academicYear || currentYear;
     const targetSem = exam.semester || course.semester || currentSemester;
 
+    const updatedSubsToSync: ExamSubmission[] = [];
     let syncedCount = 0;
     for (const sub of examSubs) {
       const graded = keyObj
@@ -953,8 +1317,8 @@ export const TeacherExamManagerModal: React.FC<TeacherExamManagerModalProps> = (
       };
 
       if (keyObj) {
-        await upsertExamSubmissionToFirestore(updatedSub);
         onSubmissionUpserted(updatedSub);
+        updatedSubsToSync.push(updatedSub);
       }
 
       const existingBreakdown = resolveGradeBreakdown(
@@ -990,7 +1354,6 @@ export const TeacherExamManagerModal: React.FC<TeacherExamManagerModalProps> = (
     try {
       localStorage.setItem('bk_grades', JSON.stringify(updatedGlobal));
     } catch (_) {}
-    await syncGradesToFirestore(updatedGlobal);
     setIsSyncingGrades(false);
 
     showNotify(
@@ -1000,9 +1363,16 @@ export const TeacherExamManagerModal: React.FC<TeacherExamManagerModalProps> = (
       ),
       'success'
     );
+
+    void Promise.all([
+      updatedSubsToSync.length > 0
+        ? batchUpsertExamSubmissionsToFirestore(updatedSubsToSync)
+        : Promise.resolve({ success: true }),
+      syncGradesToFirestore(updatedGlobal)
+    ]);
   };
 
-  const handleResetStudentSubmission = async (sub: ExamSubmission) => {
+  const handleResetStudentSubmission = (sub: ExamSubmission) => {
     if (
       !window.confirm(
         t(
@@ -1013,7 +1383,6 @@ export const TeacherExamManagerModal: React.FC<TeacherExamManagerModalProps> = (
     ) {
       return;
     }
-    await deleteExamSubmissionFromFirestore(sub.id);
     onSubmissionDeleted(sub.id);
     if (inspectingSubmission?.id === sub.id) {
       setInspectingSubmission(null);
@@ -1022,6 +1391,7 @@ export const TeacherExamManagerModal: React.FC<TeacherExamManagerModalProps> = (
       t(`ተማሪ ${sub.studentName} አሁን እንደገና መፈተን ይችላሉ።`, `${sub.studentName} can now retake the exam.`),
       'info'
     );
+    void deleteExamSubmissionFromFirestore(sub.id);
   };
 
   return (
@@ -1732,333 +2102,25 @@ export const TeacherExamManagerModal: React.FC<TeacherExamManagerModalProps> = (
                 </div>
 
                 {questions.map((q, qIdx) => (
-                  <div
+                  <QuestionEditorCard
                     key={q.id}
-                    className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs space-y-3"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="px-2.5 py-1 rounded-lg bg-emerald-900 text-white text-xs font-black font-mono">
-                          #{qIdx + 1}
-                        </span>
-                        <select
-                          value={q.type}
-                          onChange={(e) =>
-                            handleQuestionChange(qIdx, { type: e.target.value as ExamQuestionType })
-                          }
-                          className="px-2.5 py-1.5 rounded-xl border border-slate-300 bg-slate-50 text-xs font-bold text-slate-800 cursor-pointer"
-                        >
-                          <option value="MCQ">{t('ባለብዙ ምርጫ (Multiple Choice)', 'Multiple Choice')}</option>
-                          <option value="TRUE_FALSE">{t('እውነት / ሐሰት (True / False)', 'True / False')}</option>
-                          <option value="MATCHING">{t('አዛምድ (Matching)', 'Matching')}</option>
-                          <option value="SHORT_ANSWER">{t('አጭር መልስ ስጥ (Short Answer)', 'Short Answer')}</option>
-                        </select>
-                      </div>
-
-                      <div className="flex items-center gap-2">
-                        <label className="text-xs font-bold text-slate-600">{t('ነጥብ:', 'Pts:')}</label>
-                        <input
-                          type="number"
-                          min="0.5"
-                          max="100"
-                          step="0.5"
-                          value={q.points}
-                          onChange={(e) =>
-                            handleQuestionChange(qIdx, { points: Math.max(0.5, Number(e.target.value) || 1) })
-                          }
-                          className="w-20 px-2 py-1 rounded-xl border border-slate-300 text-center font-mono text-xs font-black"
-                        />
-                        {questions.length > 1 && (
-                          <button
-                            type="button"
-                            onClick={() => setQuestions((prev) => prev.filter((_, i) => i !== qIdx))}
-                            className="p-1.5 rounded-xl text-rose-600 hover:bg-rose-50 cursor-pointer"
-                            title={t('ጥያቄውን ሰርዝ', 'Remove Question')}
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        )}
-                      </div>
-                    </div>
-
-                    <div>
-                      <input
-                        type="text"
-                        value={q.prompt}
-                        onChange={(e) => handleQuestionChange(qIdx, { prompt: e.target.value })}
-                        required
-                        placeholder={t(`የጥያቄ #${qIdx + 1} ጽሑፍ እዚህ ይጻፉ...`, `Enter Question #${qIdx + 1} prompt...`)}
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-xs sm:text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-700"
-                      />
-                    </div>
-
-                    {/* MCQ Options + Correct Answer Selector */}
-                    {q.type === 'MCQ' && (
-                      <div className="space-y-2 bg-slate-50/80 p-3 rounded-xl border border-slate-200/80">
-                        <div className="flex items-center justify-between">
-                          <span className="text-[11px] font-bold text-slate-700">
-                            {t('ምርጫዎች (ትክክለኛውን መልስ ✓ ይምረጡ)', 'Options (select the ✓ correct answer)')}
-                          </span>
-                          {q.options.length < 6 && (
-                            <button
-                              type="button"
-                              onClick={() => handleAddOption(qIdx)}
-                              className="text-[11px] font-bold text-emerald-800 hover:underline cursor-pointer"
-                            >
-                              {t('+ ምርጫ ጨምር', '+ Add Option')}
-                            </button>
-                          )}
-                        </div>
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                          {q.options.map((opt, optIdx) => {
-                            const isCorrectOpt = q.correctOptionIndex === optIdx;
-                            return (
-                              <div
-                                key={optIdx}
-                                className={`flex items-center gap-2 p-1.5 rounded-xl border ${
-                                  isCorrectOpt
-                                    ? 'bg-emerald-50 border-emerald-500 ring-1 ring-emerald-400'
-                                    : 'bg-white border-slate-300'
-                                }`}
-                              >
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    handleQuestionChange(qIdx, { correctOptionIndex: optIdx })
-                                  }
-                                  className={`w-7 h-7 rounded-lg text-xs font-black flex items-center justify-center shrink-0 cursor-pointer ${
-                                    isCorrectOpt
-                                      ? 'bg-emerald-700 text-white'
-                                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                                  }`}
-                                  title={t('ትክክለኛ መልስ አድርግ', 'Mark as correct answer')}
-                                >
-                                  {isCorrectOpt ? '✓' : String.fromCharCode(65 + optIdx)}
-                                </button>
-                                <input
-                                  type="text"
-                                  value={opt}
-                                  onChange={(e) => handleOptionChange(qIdx, optIdx, e.target.value)}
-                                  placeholder={t(
-                                    `ምርጫ ${String.fromCharCode(65 + optIdx)}`,
-                                    `Option ${String.fromCharCode(65 + optIdx)}`
-                                  )}
-                                  className="flex-1 min-w-0 bg-transparent text-xs font-medium text-slate-900 focus:outline-none"
-                                />
-                                {q.options.length > 2 && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleRemoveOption(qIdx, optIdx)}
-                                    className="p-1 text-slate-400 hover:text-rose-600 cursor-pointer"
-                                  >
-                                    <X className="w-3.5 h-3.5" />
-                                  </button>
-                                )}
-                              </div>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    )}
-
-                    {/* True/False Correct Key */}
-                    {q.type === 'TRUE_FALSE' && (
-                      <div className="flex flex-wrap items-center gap-2 bg-slate-50 p-3 rounded-xl border border-slate-200">
-                        <span className="text-xs font-bold text-slate-700 mr-2">
-                          {t('ትክክለኛ መልስ:', 'Correct Answer Key:')}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => handleQuestionChange(qIdx, { correctBoolean: true })}
-                          className={`px-4 py-1.5 rounded-xl text-xs font-black border cursor-pointer ${
-                            q.correctBoolean
-                              ? 'bg-emerald-700 text-white border-emerald-700'
-                              : 'bg-white text-slate-700 border-slate-300'
-                          }`}
-                        >
-                          ✓ {t('እውነት (True)', 'True')}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleQuestionChange(qIdx, { correctBoolean: false })}
-                          className={`px-4 py-1.5 rounded-xl text-xs font-black border cursor-pointer ${
-                            !q.correctBoolean
-                              ? 'bg-emerald-700 text-white border-emerald-700'
-                              : 'bg-white text-slate-700 border-slate-300'
-                          }`}
-                        >
-                          ✓ {t('ሐሰት (False)', 'False')}
-                        </button>
-                      </div>
-                    )}
-
-                    {/* Matching Pairs & Choices Builder */}
-                    {q.type === 'MATCHING' && (
-                      <div className="bg-slate-50/80 p-3 rounded-xl border border-slate-200 space-y-3">
-                        {/* Column B Choices */}
-                        <div className="space-y-1.5">
-                          <div className="flex items-center justify-between">
-                            <span className="text-[11px] font-black text-indigo-900">
-                              {t('ረድፍ «ለ» — የመልስ ምርጫዎች (Column B Choices)', 'Column B — Answer Choices')}
-                            </span>
-                            {q.matchChoices.length < 12 && (
-                              <button
-                                type="button"
-                                onClick={() => handleAddMatchChoice(qIdx)}
-                                className="text-[11px] font-bold text-indigo-700 hover:underline cursor-pointer"
-                              >
-                                {t('+ ምርጫ ጨምር', '+ Add Choice')}
-                              </button>
-                            )}
-                          </div>
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                            {q.matchChoices.map((chVal, cIdx) => (
-                              <div
-                                key={cIdx}
-                                className="flex items-center gap-1.5 bg-white border border-indigo-200 rounded-xl p-1.5"
-                              >
-                                <span className="w-6 h-6 rounded-lg bg-indigo-700 text-white text-[11px] font-black flex items-center justify-center shrink-0">
-                                  {String.fromCharCode(65 + cIdx)}
-                                </span>
-                                <input
-                                  type="text"
-                                  value={chVal}
-                                  onChange={(e) =>
-                                    handleMatchChoiceChange(qIdx, cIdx, e.target.value)
-                                  }
-                                  placeholder={t(
-                                    `ምርጫ ${String.fromCharCode(65 + cIdx)}...`,
-                                    `Choice ${String.fromCharCode(65 + cIdx)}...`
-                                  )}
-                                  className="flex-1 min-w-0 bg-transparent text-xs font-medium text-slate-900 focus:outline-none"
-                                />
-                                {q.matchChoices.length > 2 && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleRemoveMatchChoice(qIdx, cIdx)}
-                                    className="p-1 text-slate-400 hover:text-rose-600 cursor-pointer"
-                                  >
-                                    <X className="w-3.5 h-3.5" />
-                                  </button>
-                                )}
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-
-                        {/* Column A Prompts + Correct Match Dropdown */}
-                        <div className="space-y-1.5 pt-2 border-t border-slate-200">
-                          <div className="flex items-center justify-between">
-                            <span className="text-[11px] font-black text-emerald-900">
-                              {t('ረድፍ «ሀ» እና ትክክለኛ ተዛማጅ ቁልፍ (Column A → Key)', 'Column A Prompts & Correct Match Key')}
-                            </span>
-                            {q.matchPrompts.length < 12 && (
-                              <button
-                                type="button"
-                                onClick={() => handleAddMatchPrompt(qIdx)}
-                                className="text-[11px] font-bold text-emerald-800 hover:underline cursor-pointer"
-                              >
-                                {t('+ ጥያቄ ጨምር', '+ Add Prompt Row')}
-                              </button>
-                            )}
-                          </div>
-                          <div className="space-y-2">
-                            {q.matchPrompts.map((pVal, pIdx) => {
-                              const mappedChoice = q.correctMatchIndices[pIdx] ?? 0;
-                              return (
-                                <div
-                                  key={pIdx}
-                                  className="flex flex-col sm:flex-row sm:items-center gap-2 bg-white border border-slate-300 rounded-xl p-2"
-                                >
-                                  <span className="w-6 h-6 rounded-lg bg-emerald-100 text-emerald-900 text-xs font-mono font-black flex items-center justify-center shrink-0">
-                                    {pIdx + 1}
-                                  </span>
-                                  <input
-                                    type="text"
-                                    value={pVal}
-                                    onChange={(e) =>
-                                      handleMatchPromptChange(qIdx, pIdx, e.target.value)
-                                    }
-                                    placeholder={t(
-                                      `የ«ሀ» ጥያቄ #${pIdx + 1}...`,
-                                      `Column A item #${pIdx + 1}...`
-                                    )}
-                                    className="flex-1 min-w-0 text-xs font-semibold text-slate-900 bg-transparent focus:outline-none"
-                                  />
-                                  <div className="flex items-center gap-1.5 shrink-0">
-                                    <span className="text-[11px] font-bold text-slate-500">→</span>
-                                    <select
-                                      value={String(mappedChoice)}
-                                      onChange={(e) =>
-                                        handleMatchCorrectIndexChange(
-                                          qIdx,
-                                          pIdx,
-                                          Number(e.target.value)
-                                        )
-                                      }
-                                      className="px-2.5 py-1.5 rounded-lg border border-emerald-400 bg-emerald-50 text-xs font-bold text-emerald-950 cursor-pointer"
-                                    >
-                                      {q.matchChoices.map((chText, cIdx) => (
-                                        <option key={cIdx} value={String(cIdx)}>
-                                          {String.fromCharCode(65 + cIdx)}.{' '}
-                                          {chText.trim() ||
-                                            t(
-                                              `ምርጫ ${String.fromCharCode(65 + cIdx)}`,
-                                              `Choice ${String.fromCharCode(65 + cIdx)}`
-                                            )}
-                                        </option>
-                                      ))}
-                                    </select>
-                                    {q.matchPrompts.length > 2 && (
-                                      <button
-                                        type="button"
-                                        onClick={() => handleRemoveMatchPrompt(qIdx, pIdx)}
-                                        className="p-1 text-slate-400 hover:text-rose-600 cursor-pointer"
-                                      >
-                                        <X className="w-3.5 h-3.5" />
-                                      </button>
-                                    )}
-                                  </div>
-                                </div>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Short Answer Key */}
-                    {q.type === 'SHORT_ANSWER' && (
-                      <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 space-y-1.5">
-                        <label className="block text-[11px] font-bold text-slate-700">
-                          {t(
-                            'ትክክለኛ መልሶች (ተቀባይነት ያላቸውን አማራጮች በሰሚኮሎን ; ወይም ኮማ መለየት ይችላሉ)',
-                            'Accepted Answer Keys (separate multiple accepted answers with ; or ,)'
-                          )}
-                        </label>
-                        <input
-                          type="text"
-                          value={q.acceptedAnswersRaw}
-                          onChange={(e) =>
-                            handleQuestionChange(qIdx, { acceptedAnswersRaw: e.target.value })
-                          }
-                          placeholder={t('ለምሳሌ፦ ጳውሎስ; ቅዱስ ጳውሎስ; Paul', 'e.g. Paul; Apostle Paul')}
-                          className="w-full px-3 py-2 rounded-xl border border-emerald-300 bg-white text-xs font-bold text-emerald-950 focus:outline-none focus:ring-2 focus:ring-emerald-700"
-                        />
-                      </div>
-                    )}
-
-                    {/* Optional explanation */}
-                    <div>
-                      <input
-                        type="text"
-                        value={q.explanation}
-                        onChange={(e) => handleQuestionChange(qIdx, { explanation: e.target.value })}
-                        placeholder={t('ማብራሪያ / የመጽሐፍ ቅዱስ ጥቅስ (አማራጭ)', 'Answer explanation or Bible verse (optional)')}
-                        className="w-full px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-[11px] text-slate-700 focus:outline-none focus:ring-1 focus:ring-emerald-600"
-                      />
-                    </div>
-                  </div>
+                    q={q}
+                    qIdx={qIdx}
+                    canRemove={questions.length > 1}
+                    t={t}
+                    onQuestionChange={handleQuestionChange}
+                    onRemoveQuestion={handleRemoveQuestion}
+                    onOptionChange={handleOptionChange}
+                    onAddOption={handleAddOption}
+                    onRemoveOption={handleRemoveOption}
+                    onMatchChoiceChange={handleMatchChoiceChange}
+                    onAddMatchChoice={handleAddMatchChoice}
+                    onRemoveMatchChoice={handleRemoveMatchChoice}
+                    onMatchPromptChange={handleMatchPromptChange}
+                    onAddMatchPrompt={handleAddMatchPrompt}
+                    onRemoveMatchPrompt={handleRemoveMatchPrompt}
+                    onMatchCorrectIndexChange={handleMatchCorrectIndexChange}
+                  />
                 ))}
 
                 <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-200">
@@ -2081,10 +2143,9 @@ export const TeacherExamManagerModal: React.FC<TeacherExamManagerModalProps> = (
                     </button>
                     <button
                       type="submit"
-                      disabled={isSavingExam}
-                      className="inline-flex items-center gap-2 bg-emerald-800 hover:bg-emerald-900 disabled:opacity-60 text-white text-xs font-black px-5 py-2.5 rounded-xl shadow-md cursor-pointer"
+                      className="inline-flex items-center gap-2 bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-black px-5 py-2.5 rounded-xl shadow-md cursor-pointer"
                     >
-                      {isSavingExam ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+                      <Save className="w-4 h-4" />
                       <span>{t('ፈተናውን ከነመልሱ አስቀምጥ', 'Save Exam & Answer Key')}</span>
                     </button>
                   </div>

@@ -122,7 +122,7 @@ interface TeacherPortalProps {
   courseExams?: CourseExam[];
   examKeysByExamId?: Record<string, CourseExamAnswerKey>;
   examSubmissions?: ExamSubmission[];
-  onExamSaved?: (exam: CourseExam, answerKey: CourseExamAnswerKey) => void;
+  onExamSaved?: (exam: CourseExam, answerKey?: CourseExamAnswerKey) => void;
   onExamDeleted?: (examId: string) => void;
   onExamKeysLoaded?: (keys: Record<string, CourseExamAnswerKey>) => void;
   onExamSubmissionUpserted?: (sub: ExamSubmission) => void;

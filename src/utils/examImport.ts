@@ -1586,6 +1586,7 @@ export async function parseExamFile(file: File): Promise<ImportedExamResult> {
     };
   }
   const buffer = await file.arrayBuffer();
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
   return parseExamImportBuffer(buffer, file.name);
 }
 

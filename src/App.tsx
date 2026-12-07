@@ -2612,7 +2612,7 @@ export default function App() {
   };
 
   // Online Exam state handlers
-  const handleExamSaved = React.useCallback((exam: CourseExam, answerKey: CourseExamAnswerKey) => {
+  const handleExamSaved = React.useCallback((exam: CourseExam, answerKey?: CourseExamAnswerKey) => {
     setCourseExams((prev) => {
       const idx = prev.findIndex((item) => item.id === exam.id);
       const next = idx >= 0 ? prev.map((item, i) => (i === idx ? exam : item)) : [exam, ...prev];
@@ -2621,7 +2621,9 @@ export default function App() {
       } catch (_) {}
       return next;
     });
-    setCourseExamKeys((prev) => ({ ...prev, [exam.id]: answerKey }));
+    if (answerKey) {
+      setCourseExamKeys((prev) => ({ ...prev, [exam.id]: answerKey }));
+    }
   }, []);
 
   const handleExamDeleted = React.useCallback((examId: string) => {
