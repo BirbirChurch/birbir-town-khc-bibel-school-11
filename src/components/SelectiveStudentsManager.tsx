@@ -16,7 +16,8 @@ import {
   UserPlus,
   Users,
   UserX,
-  X
+  X,
+  IdCard
 } from 'lucide-react';
 import { Course, GradeBreakdown, ProgramType, Student } from '../types.ts';
 import { sortStudentsByAmharicName } from '../utils/amharicSort.ts';
@@ -44,6 +45,7 @@ interface SelectiveStudentsManagerProps {
   onOpenAddSelectiveStudent?: () => void;
   onOpenEditStudent?: (student: Student) => void;
   onSelectPrintTranscript?: (student: Student) => void;
+  onSelectIdCard?: (student: Student) => void;
   showNotify: (msg: string, type?: 'success' | 'error' | 'warning' | 'info') => void;
 }
 
@@ -57,6 +59,7 @@ export const SelectiveStudentsManager: React.FC<SelectiveStudentsManagerProps> =
   onOpenAddSelectiveStudent,
   onOpenEditStudent,
   onSelectPrintTranscript,
+  onSelectIdCard,
   showNotify
 }) => {
   const { lang, t } = useLanguage();
@@ -572,6 +575,16 @@ export const SelectiveStudentsManager: React.FC<SelectiveStudentsManagerProps> =
                                   <span>{t('አርም', 'Edit')}</span>
                                 </button>
                               )}
+                              {onSelectIdCard && (
+                                <button
+                                  type="button"
+                                  onClick={() => onSelectIdCard(s)}
+                                  className="px-2 py-1 rounded-lg text-[10px] font-bold bg-slate-900 hover:bg-slate-800 text-amber-300 cursor-pointer inline-flex items-center gap-1"
+                                >
+                                  <IdCard className="w-3 h-3" />
+                                  <span>{t('መታወቂያ', 'ID Card')}</span>
+                                </button>
+                              )}
                               {onSelectPrintTranscript && (
                                 <button
                                   type="button"
@@ -941,6 +954,16 @@ export const SelectiveStudentsManager: React.FC<SelectiveStudentsManagerProps> =
                             >
                               <Edit3 className="w-3 h-3" />
                               <span>{t('አርም', 'Edit')}</span>
+                            </button>
+                          )}
+                          {onSelectIdCard && (
+                            <button
+                              type="button"
+                              onClick={() => onSelectIdCard(s)}
+                              className="px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-amber-300 text-[11px] font-bold cursor-pointer inline-flex items-center gap-1"
+                            >
+                              <IdCard className="w-3 h-3" />
+                              <span>{t('መታወቂያ', 'ID Card')}</span>
                             </button>
                           )}
                           {onSelectPrintTranscript && (

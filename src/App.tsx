@@ -8,6 +8,7 @@ import { RegistrarPortal } from './components/RegistrarPortal.tsx';
 import { TeacherPortal } from './components/TeacherPortal.tsx';
 import { StudentPortal } from './components/StudentPortal.tsx';
 import { TranscriptModal } from './components/TranscriptModal.tsx';
+import { StudentIdCardModal } from './components/StudentIdCardModal.tsx';
 import { PasswordModal } from './components/PasswordModal.tsx';
 import { CourseModal } from './components/CourseModal.tsx';
 import { StudentModal } from './components/StudentModal.tsx';
@@ -488,11 +489,17 @@ export default function App() {
       showDeanSignature: false,
       deanSignatureImage: '',
       deanName: 'መ/ር ገላቲያ ድስታ',
+      deanNameEn: 'Mr. Gelatiya Desta',
       deanTitle: 'የዋና ዲን ስምና ፊርማ (Academic Dean Signature)',
       showRegistrarSignature: false,
       registrarSignatureImage: '',
       registrarName: 'መ/ር አስራት አማኑኤል',
-      registrarTitle: 'የሪጅስተራል ስምና ፊርማ (Registrar Signature)'
+      registrarTitle: 'የሪጅስተራል ስምና ፊርማ (Registrar Signature)',
+      showPrincipalSignature: false,
+      principalSignatureImage: '',
+      principalName: 'ፓ/ር / ፕርንሲፓል',
+      principalNameEn: 'School Principal',
+      principalTitle: 'የፕርንሲፓል ስምና ፊርማ (Principal Signature)'
     };
   });
 
@@ -716,6 +723,7 @@ export default function App() {
   });
   const [photoModalStudentUid, setPhotoModalStudentUid] = useState<string | null>(null);
   const [transcriptStudent, setTranscriptStudent] = useState<Student | null>(null);
+  const [idCardStudent, setIdCardStudent] = useState<Student | null>(null);
   const [transcriptYear, setTranscriptYear] = useState<string>('2019');
   const [transcriptSemester, setTranscriptSemester] = useState<string>('1');
   const [isArchiveModalOpen, setIsArchiveModalOpen] = useState(false);
@@ -3398,6 +3406,7 @@ export default function App() {
                   setTranscriptSemester('');
                   setTranscriptStudent(s);
                 }}
+                onSelectIdCard={(s) => setIdCardStudent(s)}
                 onSwitchView={(v) => setAdminActiveView(v)}
                 firebaseReport={firebaseReport}
                 isTestingFirebase={isTestingFirebase}
@@ -3534,6 +3543,7 @@ export default function App() {
                   setTranscriptSemester('');
                   setTranscriptStudent(s);
                 }}
+                onSelectIdCard={(s) => setIdCardStudent(s)}
                 showNotify={showNotification}
                 officialConfig={officialConfig}
                 onSaveOfficialConfig={handleSaveOfficialConfig}
@@ -3590,6 +3600,7 @@ export default function App() {
                   setTranscriptSemester('');
                   setTranscriptStudent(s);
                 }}
+                onSelectIdCard={(s) => setIdCardStudent(s)}
                 onDeleteStudent={handleDeleteStudent}
                 showNotify={showNotification}
                 onSaveGrades={handleSaveGrades}
@@ -3667,6 +3678,7 @@ export default function App() {
                   setTranscriptSemester(sem || '');
                   setTranscriptStudent(activeStudent);
                 }}
+                onOpenIdCard={() => setIdCardStudent(activeStudent)}
               />
             )}
           </>
@@ -3754,6 +3766,18 @@ export default function App() {
                   : studentPdfPrintAllowed) === true
           }
           isStudentViewer={currentUser?.role === 'STUDENT'}
+        />
+      )}
+
+      {idCardStudent && (
+        <StudentIdCardModal
+          student={idCardStudent}
+          currentYear={currentYear}
+          photoUrl={photos[idCardStudent.uid]}
+          churchLogo={churchLogo}
+          officialConfig={officialConfig}
+          allowPdfPrint={true}
+          onClose={() => setIdCardStudent(null)}
         />
       )}
 

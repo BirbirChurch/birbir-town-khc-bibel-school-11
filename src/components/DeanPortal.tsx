@@ -30,7 +30,8 @@ import {
   Send,
   Wallet,
   Megaphone,
-  Sparkles
+  Sparkles,
+  IdCard
 } from 'lucide-react';
 import { Course, FinancialLedgerEntry, GradeBreakdown, OfficialSignaturesConfig, ProgramType, SchoolAnnouncement, SemesterReleaseConfig, Student, StudentFeePayment, TeacherProfile } from '../types.ts';
 import { FirebaseConnectionReport } from '../services/firebaseSync.ts';
@@ -102,6 +103,7 @@ interface DeanPortalProps {
   onDeleteStudent: (studentUid: string) => void;
   onSaveGrades: (updatedGrades: Record<string, GradeBreakdown>) => void;
   onSelectPrintTranscript: (student: Student) => void;
+  onSelectIdCard?: (student: Student) => void;
   showNotify: (msg: string, type?: 'success' | 'error' | 'warning' | 'info') => void;
   officialConfig: OfficialSignaturesConfig;
   onSaveOfficialConfig: (updated: OfficialSignaturesConfig) => void;
@@ -160,6 +162,7 @@ export const DeanPortal: React.FC<DeanPortalProps> = ({
   onDeleteStudent,
   onSaveGrades,
   onSelectPrintTranscript,
+  onSelectIdCard,
   showNotify,
   officialConfig,
   onSaveOfficialConfig,
@@ -1379,6 +1382,15 @@ export const DeanPortal: React.FC<DeanPortalProps> = ({
                         <Mail className="w-3.5 h-3.5" />
                         <span>{s.email ? t('መረጃ ላክ', 'Email') : t('ኢሜይል አያይዝ', 'Add Email')}</span>
                       </button>
+                      {onSelectIdCard && (
+                        <button
+                          onClick={() => onSelectIdCard(s)}
+                          className="flex-1 bg-slate-900 hover:bg-slate-800 text-amber-300 text-xs py-2 rounded-xl font-bold shadow-xs inline-flex items-center justify-center gap-1 cursor-pointer min-h-[40px]"
+                        >
+                          <IdCard className="w-3.5 h-3.5" />
+                          <span>{t('መታወቂያ', 'ID Card')}</span>
+                        </button>
+                      )}
                       <button
                         onClick={() => onSelectPrintTranscript(s)}
                         className="flex-1 bg-emerald-800 hover:bg-emerald-900 text-white text-xs py-2 rounded-xl font-bold shadow-xs inline-flex items-center justify-center gap-1 cursor-pointer min-h-[40px]"
@@ -1508,6 +1520,16 @@ export const DeanPortal: React.FC<DeanPortalProps> = ({
                             <Send className="w-3 h-3" />
                             <span>{s.email ? t('መረጃ ላክ', 'Email') : t('+ኢሜይል', '+Email')}</span>
                           </button>
+                          {onSelectIdCard && (
+                            <button
+                              onClick={() => onSelectIdCard(s)}
+                              className="bg-slate-900 hover:bg-slate-800 text-amber-300 text-[11px] px-2.5 py-1.5 rounded-lg font-bold shadow-xs inline-flex items-center gap-1 cursor-pointer"
+                              title={t('የተማሪ መታወቂያ ካርድ', 'Student ID Card')}
+                            >
+                              <IdCard className="w-3.5 h-3.5" />
+                              <span>{t('መታወቂያ', 'ID Card')}</span>
+                            </button>
+                          )}
                           <button
                             onClick={() => onSelectPrintTranscript(s)}
                             className="bg-emerald-800 hover:bg-emerald-900 text-white text-[11px] px-3 py-1.5 rounded-lg font-bold shadow-xs inline-flex items-center gap-1 cursor-pointer"
@@ -1793,6 +1815,7 @@ export const DeanPortal: React.FC<DeanPortalProps> = ({
           onOpenAddSelectiveStudent={onOpenAddSelectiveStudent}
           onOpenEditStudent={onOpenEditStudent}
           onSelectPrintTranscript={onSelectPrintTranscript}
+          onSelectIdCard={onSelectIdCard}
           showNotify={showNotify}
         />
       )}

@@ -4,7 +4,7 @@
   "outputDirectory": "dist",
   "functions": {
     "api/[...path].ts": {
-      "includeFiles": "firebase-applet-config.json",
+      "includeFiles": "{firebase-applet-config.json,server/fonts/**}",
       "maxDuration": 30
     }
   },

@@ -39,15 +39,21 @@ export const OfficialSignaturesManager: React.FC<OfficialSignaturesManagerProps>
     showDeanSignature: config.showDeanSignature ?? false,
     deanSignatureImage: config.deanSignatureImage || '',
     deanName: config.deanName || 'መ/ር ገላቲያ ድስታ',
+    deanNameEn: config.deanNameEn || 'Mr. Gelatiya Desta',
     deanTitle: config.deanTitle || 'የዋና ዲን ስምና ፊርማ (Academic Dean Signature)',
     showRegistrarSignature: config.showRegistrarSignature ?? false,
     registrarSignatureImage: config.registrarSignatureImage || '',
     registrarName: config.registrarName || 'መ/ር አስራት አማኑኤል',
-    registrarTitle: config.registrarTitle || 'የሪጅስተራል ስምና ፊርማ (Registrar Signature)'
+    registrarTitle: config.registrarTitle || 'የሪጅስተራል ስምና ፊርማ (Registrar Signature)',
+    showPrincipalSignature: config.showPrincipalSignature ?? false,
+    principalSignatureImage: config.principalSignatureImage || '',
+    principalName: config.principalName || 'ፓ/ር / ፕርንሲፓል',
+    principalNameEn: config.principalNameEn || 'School Principal',
+    principalTitle: config.principalTitle || 'የፕርንሲፓል ስምና ፊርማ (Principal Signature)'
   });
 
   // Active drawer modal state for canvas signature
-  const [drawingFor, setDrawingFor] = useState<'DEAN' | 'REGISTRAR' | null>(null);
+  const [drawingFor, setDrawingFor] = useState<'DEAN' | 'REGISTRAR' | 'PRINCIPAL' | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [isDrawing, setIsDrawing] = useState(false);
   const [hasDrawnStroke, setHasDrawnStroke] = useState(false);
@@ -59,7 +65,7 @@ export const OfficialSignaturesManager: React.FC<OfficialSignaturesManagerProps>
   // Handle image file upload for stamp or signatures
   const handleFileUpload = async (
     e: React.ChangeEvent<HTMLInputElement>,
-    target: 'STAMP' | 'DEAN' | 'REGISTRAR'
+    target: 'STAMP' | 'DEAN' | 'REGISTRAR' | 'PRINCIPAL'
   ) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -88,6 +94,12 @@ export const OfficialSignaturesManager: React.FC<OfficialSignaturesManagerProps>
           ...localConfig,
           deanSignatureImage: compressed,
           showDeanSignature: true
+        };
+      } else if (target === 'PRINCIPAL') {
+        updated = {
+          ...localConfig,
+          principalSignatureImage: compressed,
+          showPrincipalSignature: true
         };
       } else {
         updated = {
@@ -196,6 +208,12 @@ export const OfficialSignaturesManager: React.FC<OfficialSignaturesManagerProps>
         deanSignatureImage: dataUrl,
         showDeanSignature: true
       };
+    } else if (drawingFor === 'PRINCIPAL') {
+      updated = {
+        ...localConfig,
+        principalSignatureImage: dataUrl,
+        showPrincipalSignature: true
+      };
     } else {
       updated = {
         ...localConfig,
@@ -263,8 +281,8 @@ export const OfficialSignaturesManager: React.FC<OfficialSignaturesManagerProps>
         </div>
       </div>
 
-      {/* Grid: 3 Main Cards (Stamp, Dean Signature, Registrar Signature) */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+      {/* Grid: 4 Main Cards (Stamp, Dean, Principal, Registrar) */}
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-5">
         
         {/* CARD 1: Official Stamp */}
         <div className="bg-white rounded-3xl p-6 shadow-sm border border-slate-200/80 flex flex-col justify-between space-y-4">
@@ -399,10 +417,10 @@ export const OfficialSignaturesManager: React.FC<OfficialSignaturesManagerProps>
               </span>
             </div>
 
-            {/* Dean Name Input */}
-            <div>
-              <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                {t('የዋና ዲን ሙሉ ስም:', 'Academic Dean Full Name:')}
+            {/* Dean Name Inputs (Amharic + English) */}
+            <div className="space-y-1.5">
+              <label className="block text-[11px] font-bold text-slate-700">
+                {t('የዋና ዲን ስም (አማርኛ / English):', 'Academic Dean Name (Amharic / English):')}
               </label>
               <input
                 type="text"
@@ -411,6 +429,14 @@ export const OfficialSignaturesManager: React.FC<OfficialSignaturesManagerProps>
                 onBlur={() => onSaveConfig(localConfig)}
                 placeholder="መ/ር ገላቲያ ድስታ"
                 className="w-full px-3 py-1.5 text-xs font-bold border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-600 focus:outline-none"
+              />
+              <input
+                type="text"
+                value={localConfig.deanNameEn || ''}
+                onChange={(e) => setLocalConfig({ ...localConfig, deanNameEn: e.target.value })}
+                onBlur={() => onSaveConfig(localConfig)}
+                placeholder="Mr. Gelatiya Desta"
+                className="w-full px-3 py-1.5 text-xs font-semibold border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-600 focus:outline-none"
               />
             </div>
 
@@ -619,6 +645,128 @@ export const OfficialSignaturesManager: React.FC<OfficialSignaturesManagerProps>
             )}
           </div>
         </div>
+
+        {/* CARD 4: School Principal Signature (Used on Student ID Cards) */}
+        <div className="bg-white rounded-3xl p-6 shadow-sm border border-slate-200/80 flex flex-col justify-between space-y-4">
+          <div className="space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <PenTool className="w-5 h-5 text-sky-700" />
+                <h3 className="font-bold text-sm text-slate-900">{t('የፕርንሲፓል ፊርማ (Principal)', 'Principal Signature')}</h3>
+              </div>
+              <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                localConfig.showPrincipalSignature ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-500'
+              }`}>
+                {localConfig.showPrincipalSignature ? t('በርቷል (Visible)', 'Visible') : t('ጠፍቷል (Hidden)', 'Hidden')}
+              </span>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-[11px] font-bold text-slate-700">
+                {t('የፕርንሲፓል ስም (አማርኛ / English):', 'Principal Name (Amharic / English):')}
+              </label>
+              <input
+                type="text"
+                value={localConfig.principalName || ''}
+                onChange={(e) => setLocalConfig({ ...localConfig, principalName: e.target.value })}
+                onBlur={() => onSaveConfig(localConfig)}
+                placeholder="ፓ/ር / ፕርንሲፓል"
+                className="w-full px-3 py-1.5 text-xs font-bold border border-slate-300 rounded-xl focus:ring-2 focus:ring-sky-600 focus:outline-none"
+              />
+              <input
+                type="text"
+                value={localConfig.principalNameEn || ''}
+                onChange={(e) => setLocalConfig({ ...localConfig, principalNameEn: e.target.value })}
+                onBlur={() => onSaveConfig(localConfig)}
+                placeholder="School Principal"
+                className="w-full px-3 py-1.5 text-xs font-semibold border border-slate-300 rounded-xl focus:ring-2 focus:ring-sky-600 focus:outline-none"
+              />
+            </div>
+
+            <div className="p-4 bg-slate-50 border border-slate-200 rounded-2xl flex flex-col items-center justify-center min-h-[140px] text-center">
+              {localConfig.showPrincipalSignature && localConfig.principalSignatureImage ? (
+                <div className="flex flex-col items-center">
+                  <div className="h-16 flex items-center justify-center">
+                    <img
+                      src={localConfig.principalSignatureImage}
+                      alt={t('የፕርንሲፓል ፊርማ', 'Principal Signature')}
+                      className="max-h-16 max-w-full object-contain filter drop-shadow-xs"
+                    />
+                  </div>
+                  <div className="border-b border-slate-900 w-36 mt-1"></div>
+                  <span className="text-[10px] font-bold text-slate-700 mt-1">
+                    {localConfig.principalName || t('ፕርንሲፓል', 'Principal')}
+                  </span>
+                </div>
+              ) : (
+                <div className="text-center text-slate-400 py-4">
+                  <div className="border-b border-slate-400 w-36 mx-auto mb-2"></div>
+                  <p className="text-xs font-semibold">{t('ባዶ የፊርማ ቦታ (ID Card)', 'Blank Signature Line')}</p>
+                  <p className="text-[10px] mt-1 text-slate-400">{t('(በተማሪ መታወቂያ ካርድ ላይ የሚወጣ)', '(Printed on Student ID Cards)')}</p>
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center justify-between p-3 bg-sky-50/70 border border-sky-100 rounded-xl">
+              <span className="text-xs font-bold text-sky-950">{t('ዲጂታል ፊርማ በመታወቂያ ላይ ይታይ:', 'Show on Student ID Card:')}</span>
+              <button
+                type="button"
+                onClick={() => handleToggle('showPrincipalSignature')}
+                className={`w-12 h-6 flex items-center rounded-full p-1 cursor-pointer transition-colors duration-200 ${
+                  localConfig.showPrincipalSignature ? 'bg-emerald-600' : 'bg-slate-300'
+                }`}
+              >
+                <div
+                  className={`bg-white w-4 h-4 rounded-full shadow-md transform transition-transform duration-200 ${
+                    localConfig.showPrincipalSignature ? 'translate-x-6' : 'translate-x-0'
+                  }`}
+                />
+              </button>
+            </div>
+          </div>
+
+          <div className="space-y-2 pt-2 border-t border-slate-100">
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                onClick={() => setDrawingFor('PRINCIPAL')}
+                className="bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold py-2 px-2.5 rounded-xl flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+              >
+                <PenTool className="w-3.5 h-3.5 text-amber-400" />
+                <span>{t('በእጅ ፈርም', 'Draw')}</span>
+              </button>
+
+              <label className="bg-sky-700 hover:bg-sky-800 text-white text-xs font-bold py-2 px-2.5 rounded-xl flex items-center justify-center gap-1.5 cursor-pointer transition-colors">
+                <Upload className="w-3.5 h-3.5" />
+                <span>{t('ፊርማ ጫን', 'Upload')}</span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={(e) => handleFileUpload(e, 'PRINCIPAL')}
+                  className="hidden"
+                />
+              </label>
+            </div>
+
+            {localConfig.principalSignatureImage && (
+              <button
+                onClick={() => {
+                  const updated = {
+                    ...localConfig,
+                    principalSignatureImage: '',
+                    showPrincipalSignature: false
+                  };
+                  setLocalConfig(updated);
+                  onSaveConfig(updated);
+                  showNotify(t('የፕርንሲፓል ፊርማ ተሰርዟል፤ ባዶ መስመር እንዲሆን ተደርጓል።', 'Principal signature cleared; reverted to blank line.'), 'info');
+                }}
+                className="w-full text-[11px] text-rose-600 hover:text-rose-800 font-bold py-1 flex items-center justify-center gap-1 cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>{t('የተቀመጠውን ፊርማ ሰርዝ', 'Clear Saved Signature')}</span>
+              </button>
+            )}
+          </div>
+        </div>
       </div>
 
       {/* Live Transcript Footer Preview Box */}
@@ -702,7 +850,11 @@ export const OfficialSignaturesManager: React.FC<OfficialSignaturesManagerProps>
               <div className="flex items-center gap-2">
                 <PenTool className="w-5 h-5 text-emerald-700" />
                 <h3 className="font-extrabold text-base text-slate-900">
-                  {drawingFor === 'DEAN' ? t('የዋና ዲን ፊርማ መሳያ', 'Draw Academic Dean Signature') : t('የሪጅስተራል ፊርማ መሳያ', 'Draw Registrar Signature')}
+                  {drawingFor === 'DEAN'
+                    ? t('የዋና ዲን ፊርማ መሳያ', 'Draw Academic Dean Signature')
+                    : drawingFor === 'PRINCIPAL'
+                    ? t('የፕርንሲፓል ፊርማ መሳያ', 'Draw Principal Signature')
+                    : t('የሪጅስተራል ፊርማ መሳያ', 'Draw Registrar Signature')}
                 </h3>
               </div>
               <button

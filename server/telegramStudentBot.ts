@@ -5,6 +5,7 @@ import type {
   AnnouncementCategory,
   Course,
   GradeBreakdown,
+  OfficialSignaturesConfig,
   SchoolAnnouncement,
   SemesterReleaseConfig,
   Student,
@@ -12,6 +13,7 @@ import type {
   TeacherProfile
 } from '../src/types.ts';
 import { getDefaultSemesterFee } from '../src/types.ts';
+import { generateStudentIdCardPdf } from './studentIdCardPdf.ts';
 import { DEFAULT_TEACHER_KEYS, PRELOADED_COURSES, PRELOADED_STUDENTS, PRELOADED_TEACHERS } from '../src/data/initialData.ts';
 import { getInitial2018HistoricalCourses } from '../src/data/curriculumCourses.ts';
 import {
@@ -849,6 +851,9 @@ function buildStudentGradeMessage(
   for (let i = 0; i < termButtons.length; i += 2) {
     keyboard.push(termButtons.slice(i, i + 2));
   }
+  keyboard.push([
+    { text: '🪪 መታወቂያ (ID Card PDF)', callback_data: `sid:${student.uid.slice(0, 56)}` }
+  ]);
   keyboard.push([
     { text: '📢 ማሳወቂያዎች (Notices)', callback_data: `sn:${student.program}` },
     { text: '❓ ሌላ ID መፈለግ', callback_data: 'sh:help' }
@@ -1894,6 +1899,126 @@ async function editTelegramReply(
   return false;
 }
 
+async function fetchStudentIdCardAssets(studentUid: string): Promise<{
+  photoDataUrl?: string;
+  churchLogoDataUrl?: string;
+  officialConfig?: OfficialSignaturesConfig;
+}> {
+  const cfg = readServerFirebaseConfig();
+  if (!cfg) return {};
+
+  const [sigRes, sysBrandRes, stateBrandRes, photosRes] = await Promise.all([
+    fetchFirestoreDocument(cfg, 'system_state', 'official_signatures'),
+    fetchFirestoreDocument(cfg, '_system_settings', 'branding'),
+    fetchFirestoreDocument(cfg, 'system_state', 'branding'),
+    fetchFirestoreDocument(cfg, 'system_state', 'photos')
+  ]);
+
+  const rawOfficial = sigRes.ok && sigRes.data ? sigRes.data : undefined;
+  const officialConfig: OfficialSignaturesConfig | undefined = rawOfficial
+    ? {
+        showStamp: Boolean(rawOfficial.showStamp),
+        stampImage: typeof rawOfficial.stampImage === 'string' ? rawOfficial.stampImage : undefined,
+        useChurchLogoAsStamp:
+          rawOfficial.useChurchLogoAsStamp !== undefined ? Boolean(rawOfficial.useChurchLogoAsStamp) : true,
+        showDeanSignature:
+          rawOfficial.showDeanSignature !== undefined ? Boolean(rawOfficial.showDeanSignature) : true,
+        deanSignatureImage:
+          typeof rawOfficial.deanSignatureImage === 'string' ? rawOfficial.deanSignatureImage : undefined,
+        deanName: typeof rawOfficial.deanName === 'string' ? rawOfficial.deanName : 'መ/ር ገላቲያ ድስታ',
+        deanNameEn:
+          typeof rawOfficial.deanNameEn === 'string' ? rawOfficial.deanNameEn : 'Mr. Gelatiya Desta',
+        deanTitle:
+          typeof rawOfficial.deanTitle === 'string'
+            ? rawOfficial.deanTitle
+            : 'የዋና ዲን ስምና ፊርማ (Academic Dean Signature)',
+        showRegistrarSignature: Boolean(rawOfficial.showRegistrarSignature),
+        registrarSignatureImage:
+          typeof rawOfficial.registrarSignatureImage === 'string'
+            ? rawOfficial.registrarSignatureImage
+            : undefined,
+        registrarName:
+          typeof rawOfficial.registrarName === 'string' ? rawOfficial.registrarName : 'መ/ር አስራት አማኑኤል',
+        registrarTitle:
+          typeof rawOfficial.registrarTitle === 'string'
+            ? rawOfficial.registrarTitle
+            : 'የሪጅስተራል ስምና ፊርማ (Registrar Signature)',
+        showPrincipalSignature:
+          rawOfficial.showPrincipalSignature !== undefined
+            ? Boolean(rawOfficial.showPrincipalSignature)
+            : true,
+        principalSignatureImage:
+          typeof rawOfficial.principalSignatureImage === 'string'
+            ? rawOfficial.principalSignatureImage
+            : undefined,
+        principalName:
+          typeof rawOfficial.principalName === 'string' ? rawOfficial.principalName : 'ፓ/ር / ፕርንሲፓል',
+        principalNameEn:
+          typeof rawOfficial.principalNameEn === 'string' ? rawOfficial.principalNameEn : 'School Principal',
+        principalTitle:
+          typeof rawOfficial.principalTitle === 'string'
+            ? rawOfficial.principalTitle
+            : 'የፕርንሲፓል ስምና ፊርማ (Principal Signature)'
+      }
+    : undefined;
+
+  const churchLogoDataUrl =
+    (stateBrandRes.ok && typeof stateBrandRes.data?.churchLogo === 'string' && stateBrandRes.data.churchLogo) ||
+    (sysBrandRes.ok && typeof sysBrandRes.data?.churchLogo === 'string' && sysBrandRes.data.churchLogo) ||
+    undefined;
+
+  const photosMap =
+    photosRes.ok && photosRes.data?.data && typeof photosRes.data.data === 'object'
+      ? (photosRes.data.data as Record<string, unknown>)
+      : undefined;
+  const photoRaw = photosMap?.[studentUid];
+  const photoDataUrl = typeof photoRaw === 'string' && photoRaw.startsWith('data:image/') ? photoRaw : undefined;
+
+  return { photoDataUrl, churchLogoDataUrl, officialConfig };
+}
+
+async function sendTelegramDocument(
+  botToken: string,
+  chatId: number,
+  fileBuffer: Uint8Array,
+  fileName: string,
+  captionHtml: string,
+  keyboard?: TelegramInlineButton[][]
+): Promise<boolean> {
+  try {
+    const form = new FormData();
+    form.append('chat_id', String(chatId));
+    form.append('caption', captionHtml);
+    form.append('parse_mode', 'HTML');
+    if (keyboard && keyboard.length > 0) {
+      form.append('reply_markup', JSON.stringify({ inline_keyboard: keyboard }));
+    }
+    const copy = new Uint8Array(fileBuffer);
+    form.append('document', new Blob([copy], { type: 'application/pdf' }), fileName);
+
+    const resp = await fetch(`https://api.telegram.org/bot${botToken}/sendDocument`, {
+      method: 'POST',
+      body: form,
+      signal: AbortSignal.timeout(20_000)
+    });
+    const json = (await resp.json().catch(() => null)) as { ok?: boolean; description?: string } | null;
+    const ok = Boolean(resp.ok && json?.ok);
+    botRuntimeState.lastReplyAt = new Date().toISOString();
+    botRuntimeState.lastReplyOk = ok;
+    if (!ok) {
+      botRuntimeState.lastError = json?.description || `sendDocument HTTP ${resp.status}`;
+      console.warn('[Telegram Student Bot] sendDocument failed:', botRuntimeState.lastError);
+    }
+    return ok;
+  } catch (err: unknown) {
+    botRuntimeState.lastReplyAt = new Date().toISOString();
+    botRuntimeState.lastReplyOk = false;
+    botRuntimeState.lastError = err instanceof Error ? err.message : 'sendDocument failed';
+    console.warn('[Telegram Student Bot] sendDocument exception:', botRuntimeState.lastError);
+    return false;
+  }
+}
+
 export function getTelegramWebhookSecretToken(botToken: string): string {
   return crypto.createHmac('sha256', botToken).update('birbir-tg-webhook-v1').digest('hex').slice(0, 48);
 }
@@ -2086,6 +2211,79 @@ export async function handleTelegramUpdate(botToken: string, update: TelegramUpd
         if (edited) return;
       }
       await sendTelegramReply(botToken, chatId, card.htmlText, card.keyboard);
+      return;
+    }
+
+    if (data.startsWith('sid:')) {
+      clearTeacherAuthState(chatId);
+      const uidPrefix = data.slice(4);
+      const snapshot = await loadSystemDataSnapshot();
+      if (snapshot.meta.systemLocked) {
+        await sendTelegramReply(
+          botToken,
+          chatId,
+          '🔒 ሲስተሙ በዋና አድሚን ለጊዜው ተቆልፏል። እባክዎ ቆይተው ይሞክሩ።'
+        );
+        return;
+      }
+
+      const student =
+        snapshot.students.find((s) => s.uid === uidPrefix) ||
+        snapshot.students.find((s) => s.uid.startsWith(uidPrefix));
+
+      if (!student) {
+        await sendTelegramReply(botToken, chatId, '⚠️ የተማሪ መረጃ አልተገኘም።');
+        return;
+      }
+
+      void callTelegramApi(botToken, 'sendChatAction', { chat_id: chatId, action: 'upload_document' });
+
+      try {
+        const assets = await fetchStudentIdCardAssets(student.uid);
+        const pdfBytes = await generateStudentIdCardPdf({
+          student,
+          academicYear: snapshot.meta.currentYear || '2019',
+          photoDataUrl: assets.photoDataUrl,
+          churchLogoDataUrl: assets.churchLogoDataUrl,
+          officialConfig: assets.officialConfig
+        });
+
+        const safeId = (student.id || student.uid || 'student').replace(/[^a-zA-Z0-9_-]/g, '_');
+        const englishName =
+          (student.nameEn && student.nameEn.trim()) ||
+          transliterateAmharicNameToEnglish(student.name) ||
+          student.name;
+
+        const caption = [
+          `🪪 <b>የተማሪ መታወቂያ ካርድ (Student Identity Card)</b>`,
+          `👤 ${escapeHtml(student.name)} (${escapeHtml(englishName)})`,
+          `🆔 <code>${escapeHtml(student.id)}</code>`
+        ].join('\n');
+
+        const sent = await sendTelegramDocument(
+          botToken,
+          chatId,
+          pdfBytes,
+          `Student_ID_Card_${safeId}.pdf`,
+          caption,
+          [[{ text: '📊 ወደ ውጤት ገጽ ተመለስ', callback_data: `sg:${student.uid.slice(0, 44)}:${snapshot.meta.currentYear || '2019'}_${snapshot.meta.currentSemester || '1'}` }]]
+        );
+
+        if (!sent) {
+          await sendTelegramReply(
+            botToken,
+            chatId,
+            '⚠️ የመታወቂያ PDF መላክ አልተቻለም። እባክዎ ትንሽ ቆይተው እንደገና ይሞክሩ።'
+          );
+        }
+      } catch (err: unknown) {
+        console.warn('[Telegram Student Bot] ID card PDF generation failed:', err);
+        await sendTelegramReply(
+          botToken,
+          chatId,
+          '⚠️ የመታወቂያ PDF በማዘጋጀት ላይ ስህተት አጋጥሟል። እባክዎ ትንሽ ቆይተው ይሞክሩ።'
+        );
+      }
       return;
     }
     return;

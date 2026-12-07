@@ -24,7 +24,8 @@ import {
   ShieldAlert,
   Edit3,
   FileCode,
-  Sparkles
+  Sparkles,
+  IdCard
 } from 'lucide-react';
 import { Course, GradeBreakdown, OfficialSignaturesConfig, ProgramType, Student } from '../types.ts';
 import { calculateGradeDetails, calculateStudentGPA, getCourseAssessmentItems, getCriterionScore, getEffectiveGradeValues, getGradeKey, isStudentEnrolledInCourse, rankStudentsByPerformance, RankedStudentEntry, resolveGradeBreakdown } from '../utils/gradeCalculations.ts';
@@ -74,6 +75,7 @@ interface RegistrarPortalProps {
   onOpenEditStudent?: (student: Student) => void;
   onOpenPhotoModal: (studentUid: string) => void;
   onSelectPrintTranscript: (student: Student) => void;
+  onSelectIdCard?: (student: Student) => void;
   onDeleteStudent: (studentUid: string) => void;
   showNotify: (msg: string, type?: 'success' | 'error' | 'warning' | 'info') => void;
   onSaveGrades?: (updatedGrades: Record<string, GradeBreakdown>) => void;
@@ -106,6 +108,7 @@ export const RegistrarPortal: React.FC<RegistrarPortalProps> = ({
   onOpenEditStudent,
   onOpenPhotoModal,
   onSelectPrintTranscript,
+  onSelectIdCard,
   onDeleteStudent,
   showNotify,
   onSaveGrades,
@@ -904,6 +907,15 @@ export const RegistrarPortal: React.FC<RegistrarPortalProps> = ({
                             <span>{t('ስም አርም', 'Edit Info')}</span>
                           </button>
                         )}
+                        {onSelectIdCard && (
+                          <button
+                            onClick={() => onSelectIdCard(s)}
+                            className="flex-1 inline-flex items-center justify-center gap-1 bg-slate-900 hover:bg-slate-800 text-amber-300 text-xs px-2.5 py-2 rounded-xl font-bold cursor-pointer min-h-[38px]"
+                          >
+                            <IdCard className="w-3.5 h-3.5" />
+                            <span>{t('መታወቂያ', 'ID Card')}</span>
+                          </button>
+                        )}
                         <button
                           onClick={() => onSelectPrintTranscript(s)}
                           className="flex-1 inline-flex items-center justify-center gap-1 bg-emerald-800 hover:bg-emerald-900 text-white text-xs px-2.5 py-2 rounded-xl font-bold cursor-pointer min-h-[38px]"
@@ -1121,6 +1133,16 @@ export const RegistrarPortal: React.FC<RegistrarPortalProps> = ({
                             >
                               <Camera className="w-4 h-4 inline" />
                             </button>
+                            {onSelectIdCard && (
+                              <button
+                                onClick={() => onSelectIdCard(s)}
+                                className="inline-flex items-center gap-1 bg-slate-900 hover:bg-slate-800 text-amber-300 text-[11px] px-2.5 py-1.5 rounded-lg font-bold shadow-xs transition-colors cursor-pointer"
+                                title={t('የተማሪ መታወቂያ ካርድ አትም / PDF', 'Print / Download Student ID Card')}
+                              >
+                                <IdCard className="w-3.5 h-3.5" />
+                                <span>{t('መታወቂያ', 'ID Card')}</span>
+                              </button>
+                            )}
                             <button
                               onClick={() => onSelectPrintTranscript(s)}
                               className="inline-flex items-center gap-1 bg-emerald-800 hover:bg-emerald-900 text-white text-[11px] px-3 py-1.5 rounded-lg font-bold shadow-xs transition-colors"
@@ -1536,6 +1558,7 @@ export const RegistrarPortal: React.FC<RegistrarPortalProps> = ({
           onOpenAddSelectiveStudent={onOpenAddSelectiveStudent}
           onOpenEditStudent={onOpenEditStudent}
           onSelectPrintTranscript={onSelectPrintTranscript}
+          onSelectIdCard={onSelectIdCard}
           showNotify={showNotify}
         />
       )}

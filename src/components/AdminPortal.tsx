@@ -43,6 +43,7 @@ import {
   Globe,
   Link2,
   ShieldCheck,
+  IdCard,
   Mail,
   MapPin,
   Monitor,
@@ -123,6 +124,7 @@ interface AdminPortalProps {
   onImportData: (jsonData: string) => void;
   onResetDefaults: () => void;
   onSelectPrintTranscript: (student: Student) => void;
+  onSelectIdCard?: (student: Student) => void;
   onSwitchView: (view: 'ADMIN' | 'DEAN' | 'REGISTRAR' | 'TEACHER' | 'STUDENT') => void;
   firebaseReport: FirebaseConnectionReport | null;
   isTestingFirebase: boolean;
@@ -223,6 +225,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   onImportData,
   onResetDefaults,
   onSelectPrintTranscript,
+  onSelectIdCard,
   onSwitchView,
   firebaseReport,
   isTestingFirebase,
@@ -4106,6 +4109,15 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                         <Mail className="w-3.5 h-3.5" />
                         <span>{s.email ? t('መረጃ ላክ', 'Email') : t('ኢሜይል አያይዝ', 'Add Email')}</span>
                       </button>
+                      {onSelectIdCard && (
+                        <button
+                          onClick={() => onSelectIdCard(s)}
+                          className="flex-1 bg-slate-900 hover:bg-slate-800 text-amber-300 text-xs px-2.5 py-2 rounded-xl font-bold inline-flex items-center justify-center gap-1 cursor-pointer min-h-[38px]"
+                        >
+                          <IdCard className="w-3.5 h-3.5" />
+                          <span>{t('መታወቂያ', 'ID Card')}</span>
+                        </button>
+                      )}
                       <button
                         onClick={() => onSelectPrintTranscript(s)}
                         className="flex-1 bg-emerald-700 hover:bg-emerald-800 text-white text-xs px-2.5 py-2 rounded-xl font-bold cursor-pointer min-h-[38px]"
@@ -4278,6 +4290,16 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                             <Mail className="w-3 h-3" />
                             <span>{s.email ? t('መረጃ ላክ', 'Email') : t('ኢሜይል', '+Email')}</span>
                           </button>
+                          {onSelectIdCard && (
+                            <button
+                              onClick={() => onSelectIdCard(s)}
+                              className="bg-slate-900 hover:bg-slate-800 text-amber-300 text-[10px] px-2.5 py-1 rounded-lg font-bold cursor-pointer inline-flex items-center gap-1"
+                              title={t('የተማሪ መታወቂያ ካርድ', 'Student ID Card')}
+                            >
+                              <IdCard className="w-3 h-3" />
+                              <span>{t('መታወቂያ', 'ID Card')}</span>
+                            </button>
+                          )}
                           <button
                             onClick={() => onSelectPrintTranscript(s)}
                             className="bg-emerald-700 hover:bg-emerald-800 text-white text-[10px] px-2.5 py-1 rounded-lg font-bold cursor-pointer"
@@ -4560,6 +4582,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
           onOpenAddSelectiveStudent={onOpenAddSelectiveStudent}
           onOpenEditStudent={onOpenEditStudent}
           onSelectPrintTranscript={onSelectPrintTranscript}
+          onSelectIdCard={onSelectIdCard}
           showNotify={showNotify || (() => {})}
         />
       )}

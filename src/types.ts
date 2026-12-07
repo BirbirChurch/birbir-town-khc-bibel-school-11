@@ -129,12 +129,19 @@ export interface OfficialSignaturesConfig {
   showDeanSignature: boolean;
   deanSignatureImage?: string; // signature base64
   deanName?: string;
+  deanNameEn?: string;
   deanTitle?: string;
 
   showRegistrarSignature: boolean;
   registrarSignatureImage?: string; // signature base64
   registrarName?: string;
   registrarTitle?: string;
+
+  showPrincipalSignature?: boolean;
+  principalSignatureImage?: string; // signature base64
+  principalName?: string;
+  principalNameEn?: string;
+  principalTitle?: string;
 }
 
 export interface SemesterReleaseConfig {

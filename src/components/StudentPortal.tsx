@@ -30,7 +30,8 @@ import {
   ExternalLink,
   ClipboardCheck,
   PlayCircle,
-  RotateCcw
+  RotateCcw,
+  IdCard
 } from 'lucide-react';
 import {
   AnnouncementCategory,
@@ -99,6 +100,7 @@ interface StudentPortalProps {
   announcements?: SchoolAnnouncement[];
   telegramBotStatus?: TelegramStudentBotStatus;
   onOpenTranscript: (year?: string, sem?: string) => void;
+  onOpenIdCard?: () => void;
   courseExams?: CourseExam[];
   examSubmissions?: ExamSubmission[];
   onExamSubmissionComplete?: (
@@ -133,6 +135,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   announcements = [],
   telegramBotStatus,
   onOpenTranscript,
+  onOpenIdCard,
   courseExams = [],
   examSubmissions = [],
   onExamSubmissionComplete,
@@ -967,31 +970,44 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
         </div>
 
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 w-full lg:w-auto justify-between lg:justify-end border-t lg:border-t-0 pt-3 lg:pt-0 border-slate-100">
-          {canViewStudentGrades && (
-            <div className="grid grid-cols-1 sm:flex sm:flex-wrap items-center gap-2">
+          <div className="grid grid-cols-1 sm:flex sm:flex-wrap items-center gap-2">
+            {onOpenIdCard && (
               <button
                 type="button"
-                onClick={() => onOpenTranscript(activeYear === 'ALL' ? '2018' : activeYear, activeSem === 'ALL' ? '2' : activeSem)}
-                className="min-h-[44px] inline-flex items-center justify-center gap-1.5 bg-slate-900 hover:bg-slate-800 text-white text-xs px-3.5 py-2.5 rounded-xl font-bold shadow-sm transition-all cursor-pointer"
-                title={t('የሴሚስተር ትራንስክሪፕት ሰነድ ይመልከቱ', 'View Semester Transcript')}
+                onClick={onOpenIdCard}
+                className="min-h-[44px] inline-flex items-center justify-center gap-1.5 bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs px-3.5 py-2.5 rounded-xl font-extrabold shadow-xs transition-all cursor-pointer"
+                title={t('የተማሪ መታወቂያ ካርድ ይመልከቱ እና PDF ያውርዱ', 'View & Download Student ID Card PDF')}
               >
-                <Printer className="w-4 h-4 text-amber-400" />
-                <span>{t('የሴሚስተር ትራንስክሪፕት', 'Semester Transcript')}</span>
+                <IdCard className="w-4 h-4" />
+                <span>{t('መታወቂያ (ID Card)', 'Student ID Card')}</span>
               </button>
-
-              {is2018DiplomaEntrant && (
+            )}
+            {canViewStudentGrades && (
+              <>
                 <button
                   type="button"
-                  onClick={() => setShowGraduationTranscript(true)}
-                  className="min-h-[44px] inline-flex items-center justify-center gap-1.5 bg-emerald-800 hover:bg-emerald-900 text-white text-xs px-3.5 py-2.5 rounded-xl font-bold shadow-sm transition-all cursor-pointer"
-                  title={t('የተማሩበትን ሙሉ 4 ሴሚስተር የምረቃ ትራንስክሪፕት በአንድ ላይ ይመልከቱ', 'View Full 4-Semester Graduation Transcript')}
+                  onClick={() => onOpenTranscript(activeYear === 'ALL' ? '2018' : activeYear, activeSem === 'ALL' ? '2' : activeSem)}
+                  className="min-h-[44px] inline-flex items-center justify-center gap-1.5 bg-slate-900 hover:bg-slate-800 text-white text-xs px-3.5 py-2.5 rounded-xl font-bold shadow-sm transition-all cursor-pointer"
+                  title={t('የሴሚስተር ትራንስክሪፕት ሰነድ ይመልከቱ', 'View Semester Transcript')}
                 >
-                  <GraduationCap className="w-4 h-4 text-amber-300" />
-                  <span>{t('ሙሉ የምረቃ ትራንስክሪፕት', 'Full Graduation Transcript')}</span>
+                  <Printer className="w-4 h-4 text-amber-400" />
+                  <span>{t('የሴሚስተር ትራንስክሪፕት', 'Semester Transcript')}</span>
                 </button>
-              )}
-            </div>
-          )}
+
+                {is2018DiplomaEntrant && (
+                  <button
+                    type="button"
+                    onClick={() => setShowGraduationTranscript(true)}
+                    className="min-h-[44px] inline-flex items-center justify-center gap-1.5 bg-emerald-800 hover:bg-emerald-900 text-white text-xs px-3.5 py-2.5 rounded-xl font-bold shadow-sm transition-all cursor-pointer"
+                    title={t('የተማሩበትን ሙሉ 4 ሴሚስተር የምረቃ ትራንስክሪፕት በአንድ ላይ ይመልከቱ', 'View Full 4-Semester Graduation Transcript')}
+                  >
+                    <GraduationCap className="w-4 h-4 text-amber-300" />
+                    <span>{t('ሙሉ የምረቃ ትራንስክሪፕት', 'Full Graduation Transcript')}</span>
+                  </button>
+                )}
+              </>
+            )}
+          </div>
 
           <div className="bg-gradient-to-br from-amber-50 to-amber-100/70 border border-amber-300 rounded-2xl p-2.5 sm:p-3 text-center min-w-[120px] shadow-xs flex sm:block items-center justify-between px-4 sm:px-3">
             <span className="block text-[10px] uppercase font-bold text-amber-800 tracking-wider">
