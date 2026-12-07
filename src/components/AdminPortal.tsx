@@ -695,6 +695,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
 
   const coreRoles = [
     { key: 'admin', name: t('አድሚን (Admin)', 'Super Admin'), username: 'admin' },
+    { key: '_admin_telegram_pin', name: t('የዋና አድሚን ቴሌግራም ምስጢር ቁጥር (Telegram Admin PIN)', 'Super Admin Telegram Secret PIN'), username: 'telegram_admin' },
     { key: 'dean', name: t('ዋና ዲን (Academic Dean)', 'Academic Dean'), username: 'dean' },
     { key: 'registrar', name: t('ሪጅስተራል (Registrar)', 'Registrar'), username: 'registrar' }
   ];
@@ -1444,7 +1445,11 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                       <td className="p-3 font-bold text-slate-800">{item.name}</td>
                       <td className="p-3 font-mono text-xs text-slate-600">{item.username}</td>
                       <td className="p-3 font-mono text-xs text-emerald-800 font-bold">
-                        •••••• ({userPasswords[item.key] || '---'})
+                        {item.key === '_admin_telegram_pin'
+                          ? userPasswords[item.key]
+                            ? t('•••••• (ልዩ የቴሌግራም ምስጢር ቁጥር ተዘጋጅቷል)', '•••••• (Custom Telegram PIN Set)')
+                            : t('•••••• (የአድሚን መግቢያ ቁልፍን ይጠቀማል)', '•••••• (Uses Admin Passkey)')
+                          : `•••••• (${userPasswords[item.key] || '---'})`}
                       </td>
                       <td className="p-3 text-right">
                         <button
@@ -2335,8 +2340,8 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                   <p className="text-[11px] text-slate-600">
                     {effectiveStudentBotStatus?.configured
                       ? t(
-                          'ተማሪዎች በቴሌግራም ቦቱ ላይ መለያ ቁጥራቸውን (ለምሳሌ፡ dep201801 ወይም deg201901) በመጻፍ የመጀመሪያ ስማቸውን በአማርኛ ወይም በእንግሊዝኛ ካረጋገጡ በኋላ የራሳቸውን ውጤት፣ GPA፣ የክፍያ ሁኔታ እና ማሳወቂያዎች በቀጥታ ማየት ይችላሉ (የውጤት መልቀቂያ ቁጥጥር ይጠበቃል)።',
-                          'Students can send their ID (e.g. dep201801 or deg201901) in Telegram and verify their Amharic or English first name to view their grades, GPA, tuition status, and notices while respecting your release locks.'
+                          'ተማሪዎች በቴሌግራም ቦቱ ላይ መለያ ቁጥራቸውን (ለምሳሌ፡ dep201801 ወይም deg201901) በመጻፍ የመጀመሪያ ስማቸውን ካረጋገጡ በኋላ ውጤታቸውንና መታወቂያ PDF ማየት ይችላሉ። ዋና አድሚን /admin ወይም "ዋና አድሚን" በመጻፍ ምስጢር ቁጥሩን ሲልክ ሁሉንም የአስተዳደር መረጃዎች (ተማሪዎች፣ መምህራን፣ ውጤቶች፣ ፋይናንስ፣ ደህንነት እና ቁልፎች) ማየት ይችላል።',
+                          'Students can enter their ID and verify their first name to view grades and ID Card PDFs. The Super Admin can send /admin and enter their secret PIN to access all students, instructors, grades, finance, security alerts, and passkeys.'
                         )
                       : t(
                           'STUDENT_TELEGRAM_BOT_TOKEN (ወይም TELEGRAM_BOT_TOKEN) በSettings → Secrets ውስጥ ሲጨመር ቦቱ በራስ-ሰር ይነሳል።',

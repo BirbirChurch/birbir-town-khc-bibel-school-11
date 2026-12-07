@@ -2,8 +2,14 @@ import crypto from 'node:crypto';
 import { readServerFirebaseConfig } from './firebaseConfig.ts';
 import type { FirebaseAppletConfig } from './firebaseConfig.ts';
 import type {
+  ActiveSessionRecord,
   AnnouncementCategory,
+  BlockedBrowserRecord,
   Course,
+  CourseExam,
+  ExamSubmission,
+  FailedLoginAlert,
+  FinancialLedgerEntry,
   GradeBreakdown,
   OfficialSignaturesConfig,
   SchoolAnnouncement,
@@ -14,7 +20,15 @@ import type {
 } from '../src/types.ts';
 import { getDefaultSemesterFee } from '../src/types.ts';
 import { generateStudentIdCardPdf } from './studentIdCardPdf.ts';
-import { DEFAULT_TEACHER_KEYS, PRELOADED_COURSES, PRELOADED_STUDENTS, PRELOADED_TEACHERS } from '../src/data/initialData.ts';
+import {
+  DEFAULT_STUDENT_PASSKEYS,
+  DEFAULT_TEACHER_KEYS,
+  PRELOADED_COURSES,
+  PRELOADED_STUDENTS,
+  PRELOADED_TEACHERS,
+  generateStudentPasskey,
+  generateTeacherKey
+} from '../src/data/initialData.ts';
 import { getInitial2018HistoricalCourses } from '../src/data/curriculumCourses.ts';
 import {
   getCourseAssessmentItems,
@@ -41,6 +55,20 @@ import {
   getCourseScheduleStatus
 } from '../src/utils/ethiopianCalendar.ts';
 import { getVerseOfTheDay } from '../src/data/dailyVerses.ts';
+import {
+  buildAdminCourseGradebookMessage,
+  buildAdminHubMessage,
+  buildAdminPasscodePromptMessage,
+  buildAdminStudentDetailMessage,
+  buildAdminTeacherDetailMessage,
+  findMatchingCoursesForAdmin,
+  findStudentsForAdminQuery,
+  renderAdminCallbackSection,
+  resolveAdminKeywordSection,
+  resolveAdminSectionFromCommand,
+  resolveExpectedAdminPasscode,
+  verifyAdminPasscodeTimingSafe
+} from './telegramAdminBot.ts';
 
 const PRELOADED_STUDENTS_BY_UID = new Map<string, Student>(PRELOADED_STUDENTS.map((s) => [s.uid, s]));
 
@@ -52,6 +80,7 @@ interface BotMetaState {
   currentYear: string;
   currentSemester: string;
   teachers?: string[];
+  autoBlockThreshold?: number;
 }
 
 export interface SystemDataSnapshot {
@@ -149,6 +178,8 @@ interface PendingIdVerification {
 
 const PENDING_VERIFICATION_TTL_MS = 5 * 60_000;
 const VERIFIED_TEACHER_SESSION_TTL_MS = 30 * 60_000;
+const VERIFIED_ADMIN_SESSION_TTL_MS = 30 * 60_000;
+const ADMIN_AUTH_LOCKOUT_MS = 5 * 60_000;
 const pendingIdVerifications = new Map<number, PendingIdVerification>();
 
 interface PendingTeacherAuth {
@@ -165,8 +196,24 @@ interface VerifiedTeacherSession {
   expiresAt: number;
 }
 
+interface PendingAdminAuth {
+  attempts: number;
+  expiresAt: number;
+  requestedSection?: string;
+  telegramUserId?: number;
+}
+
+interface VerifiedAdminSession {
+  authenticatedAt: number;
+  expiresAt: number;
+  telegramUserId?: number;
+}
+
 const pendingTeacherAuths = new Map<number, PendingTeacherAuth>();
 const verifiedTeacherSessions = new Map<number, VerifiedTeacherSession>();
+const pendingAdminAuths = new Map<number, PendingAdminAuth>();
+const verifiedAdminSessions = new Map<number, VerifiedAdminSession>();
+const adminAuthLockouts = new Map<number, number>();
 
 function getActivePendingVerification(chatId: number): PendingIdVerification | undefined {
   const entry = pendingIdVerifications.get(chatId);
@@ -180,6 +227,7 @@ function getActivePendingVerification(chatId: number): PendingIdVerification | u
 
 function setPendingVerification(chatId: number, entry: PendingIdVerification): void {
   pendingTeacherAuths.delete(chatId);
+  pendingAdminAuths.delete(chatId);
   if (pendingIdVerifications.size > 1000) {
     const oldest = pendingIdVerifications.keys().next().value;
     if (oldest !== undefined) pendingIdVerifications.delete(oldest);
@@ -199,6 +247,7 @@ function getActivePendingTeacherAuth(chatId: number): PendingTeacherAuth | undef
 
 function setPendingTeacherAuth(chatId: number, entry: PendingTeacherAuth): void {
   pendingIdVerifications.delete(chatId);
+  pendingAdminAuths.delete(chatId);
   if (pendingTeacherAuths.size > 1000) {
     const oldest = pendingTeacherAuths.keys().next().value;
     if (oldest !== undefined) pendingTeacherAuths.delete(oldest);
@@ -239,6 +288,83 @@ function clearTeacherAuthState(chatId: number, clearVerifiedSession = false): vo
   pendingTeacherAuths.delete(chatId);
   if (clearVerifiedSession) {
     verifiedTeacherSessions.delete(chatId);
+  }
+}
+
+export function getAdminAuthLockoutRemainingMs(chatId: number): number {
+  const until = adminAuthLockouts.get(chatId);
+  if (!until) return 0;
+  const remaining = until - Date.now();
+  if (remaining <= 0) {
+    adminAuthLockouts.delete(chatId);
+    return 0;
+  }
+  return remaining;
+}
+
+function setAdminChatLockout(chatId: number): void {
+  if (adminAuthLockouts.size > 1000) {
+    const oldest = adminAuthLockouts.keys().next().value;
+    if (oldest !== undefined) adminAuthLockouts.delete(oldest);
+  }
+  adminAuthLockouts.set(chatId, Date.now() + ADMIN_AUTH_LOCKOUT_MS);
+}
+
+export function getActivePendingAdminAuth(chatId: number): PendingAdminAuth | undefined {
+  const entry = pendingAdminAuths.get(chatId);
+  if (!entry) return undefined;
+  if (Date.now() > entry.expiresAt) {
+    pendingAdminAuths.delete(chatId);
+    return undefined;
+  }
+  return entry;
+}
+
+function setPendingAdminAuth(chatId: number, entry: PendingAdminAuth): void {
+  pendingIdVerifications.delete(chatId);
+  pendingTeacherAuths.delete(chatId);
+  if (pendingAdminAuths.size > 1000) {
+    const oldest = pendingAdminAuths.keys().next().value;
+    if (oldest !== undefined) pendingAdminAuths.delete(oldest);
+  }
+  pendingAdminAuths.set(chatId, entry);
+}
+
+export function getVerifiedAdminSession(chatId: number, telegramUserId?: number): VerifiedAdminSession | undefined {
+  const entry = verifiedAdminSessions.get(chatId);
+  if (!entry) return undefined;
+  if (Date.now() > entry.expiresAt) {
+    verifiedAdminSessions.delete(chatId);
+    return undefined;
+  }
+  if (
+    entry.telegramUserId !== undefined &&
+    telegramUserId !== undefined &&
+    entry.telegramUserId !== telegramUserId
+  ) {
+    return undefined;
+  }
+  entry.expiresAt = Date.now() + VERIFIED_ADMIN_SESSION_TTL_MS;
+  return entry;
+}
+
+function setVerifiedAdminSession(chatId: number, telegramUserId?: number): void {
+  if (verifiedAdminSessions.size > 500) {
+    const oldest = verifiedAdminSessions.keys().next().value;
+    if (oldest !== undefined) verifiedAdminSessions.delete(oldest);
+  }
+  const now = Date.now();
+  verifiedAdminSessions.set(chatId, {
+    authenticatedAt: now,
+    expiresAt: now + VERIFIED_ADMIN_SESSION_TTL_MS,
+    ...(telegramUserId !== undefined ? { telegramUserId } : {})
+  });
+}
+
+export function clearAdminAuthState(chatId: number, clearVerifiedSession = false): void {
+  pendingAdminAuths.delete(chatId);
+  if (clearVerifiedSession) {
+    verifiedAdminSessions.delete(chatId);
   }
 }
 
@@ -515,7 +641,8 @@ async function loadSystemDataSnapshot(forceRefresh = false): Promise<SystemDataS
         currentYear: typeof metaDoc.currentYear === 'string' && metaDoc.currentYear ? metaDoc.currentYear : '2019',
         currentSemester:
           typeof metaDoc.currentSemester === 'string' && metaDoc.currentSemester ? metaDoc.currentSemester : '1',
-        teachers: metaTeachers
+        teachers: metaTeachers,
+        autoBlockThreshold: typeof metaDoc.autoBlockThreshold === 'number' ? metaDoc.autoBlockThreshold : undefined
       }
     : defaultMeta;
 
@@ -565,6 +692,86 @@ async function loadSystemDataSnapshot(forceRefresh = false): Promise<SystemDataS
   };
 
   return cachedSnapshot;
+}
+
+export interface AdminExtraSnapshot {
+  securityAlerts: FailedLoginAlert[];
+  activeSessions: ActiveSessionRecord[];
+  blockedBrowsers: BlockedBrowserRecord[];
+  financialLedger: FinancialLedgerEntry[];
+  courseExams: CourseExam[];
+  examSubmissions: ExamSubmission[];
+  loadedAtMs: number;
+  errors?: string[];
+}
+
+let cachedAdminExtra: AdminExtraSnapshot | null = null;
+const ADMIN_EXTRA_TTL_MS = 10_000;
+
+async function loadAdminExtraSnapshot(forceRefresh = false): Promise<AdminExtraSnapshot> {
+  const now = Date.now();
+  if (!forceRefresh && cachedAdminExtra && now - cachedAdminExtra.loadedAtMs < ADMIN_EXTRA_TTL_MS) {
+    return cachedAdminExtra;
+  }
+
+  const prev = cachedAdminExtra;
+  const cfg = readServerFirebaseConfig();
+  if (!cfg) {
+    cachedAdminExtra = {
+      securityAlerts: prev?.securityAlerts || [],
+      activeSessions: prev?.activeSessions || [],
+      blockedBrowsers: prev?.blockedBrowsers || [],
+      financialLedger: prev?.financialLedger || [],
+      courseExams: prev?.courseExams || [],
+      examSubmissions: prev?.examSubmissions || [],
+      loadedAtMs: now,
+      errors: ['firebase-applet-config.json not found']
+    };
+    return cachedAdminExtra;
+  }
+
+  const [alertsRes, sessionsRes, blockedRes, ledgerRes, examsRes, submissionsRes] = await Promise.all([
+    listFirestoreCollection(cfg, 'security_alerts'),
+    listFirestoreCollection(cfg, 'active_sessions'),
+    listFirestoreCollection(cfg, 'blocked_browsers'),
+    listFirestoreCollection(cfg, 'financial_ledger'),
+    listFirestoreCollection(cfg, 'course_exams'),
+    listFirestoreCollection(cfg, 'exam_submissions')
+  ]);
+
+  const errors = [
+    alertsRes.error,
+    sessionsRes.error,
+    blockedRes.error,
+    ledgerRes.error,
+    examsRes.error,
+    submissionsRes.error
+  ].filter((e): e is string => Boolean(e));
+
+  cachedAdminExtra = {
+    securityAlerts: alertsRes.ok
+      ? (alertsRes.items as unknown as FailedLoginAlert[])
+      : prev?.securityAlerts || [],
+    activeSessions: sessionsRes.ok
+      ? (sessionsRes.items as unknown as ActiveSessionRecord[])
+      : prev?.activeSessions || [],
+    blockedBrowsers: blockedRes.ok
+      ? (blockedRes.items as unknown as BlockedBrowserRecord[])
+      : prev?.blockedBrowsers || [],
+    financialLedger: ledgerRes.ok
+      ? (ledgerRes.items as unknown as FinancialLedgerEntry[])
+      : prev?.financialLedger || [],
+    courseExams: examsRes.ok
+      ? (examsRes.items as unknown as CourseExam[])
+      : prev?.courseExams || [],
+    examSubmissions: submissionsRes.ok
+      ? (submissionsRes.items as unknown as ExamSubmission[])
+      : prev?.examSubmissions || [],
+    loadedAtMs: now,
+    ...(errors.length > 0 ? { errors } : {})
+  };
+
+  return cachedAdminExtra;
 }
 
 interface TermDescriptor {
@@ -2023,6 +2230,44 @@ export function getTelegramWebhookSecretToken(botToken: string): string {
   return crypto.createHmac('sha256', botToken).update('birbir-tg-webhook-v1').digest('hex').slice(0, 48);
 }
 
+async function initiateAdminPasscodePrompt(
+  botToken: string,
+  chatId: number,
+  requestedSection: string,
+  telegramUserId?: number
+): Promise<void> {
+  const lockRemainingMs = getAdminAuthLockoutRemainingMs(chatId);
+  if (lockRemainingMs > 0) {
+    const mins = Math.max(1, Math.ceil(lockRemainingMs / 60_000));
+    await sendTelegramReply(
+      botToken,
+      chatId,
+      `⏳ ተደጋጋሚ የተሳሳተ የዋና አድሚን ምስጢር ቁጥር ስለገባ ለጊዜው ታግዷል። እባክዎ ከ${mins} ደቂቃ በኋላ እንደገና ይሞክሩ።`
+    );
+    return;
+  }
+
+  const snapshot = await loadSystemDataSnapshot(true);
+  const passcodeCfg = resolveExpectedAdminPasscode(snapshot);
+  if (!passcodeCfg.configured) {
+    await sendTelegramReply(
+      botToken,
+      chatId,
+      '⚠️ የዋና አድሚን ቴሌግራም ምስጢር ቁጥር ገና አልተዘጋጀም። እባክዎ በአድሚን ፖርታል (Security Tab) ወይም በServer Secrets (ADMIN_TELEGRAM_PASSCODE) ውስጥ ያስቀምጡ።'
+    );
+    return;
+  }
+
+  setPendingAdminAuth(chatId, {
+    attempts: 0,
+    expiresAt: Date.now() + PENDING_VERIFICATION_TTL_MS,
+    requestedSection,
+    telegramUserId
+  });
+  const prompt = buildAdminPasscodePromptMessage(requestedSection);
+  await sendTelegramReply(botToken, chatId, prompt.htmlText, prompt.keyboard);
+}
+
 export async function handleTelegramUpdate(botToken: string, update: TelegramUpdate): Promise<void> {
   if (!update || typeof update !== 'object') return;
   botRuntimeState.configured = true;
@@ -2049,9 +2294,58 @@ export async function handleTelegramUpdate(botToken: string, update: TelegramUpd
       return;
     }
 
+    if (data.startsWith('adm:')) {
+      pendingIdVerifications.delete(chatId);
+      clearTeacherAuthState(chatId);
+
+      if (data === 'adm:cancel') {
+        clearAdminAuthState(chatId, false);
+        const cancelledText = '✅ የዋና አድሚን መግቢያ ጥያቄ ተሰርዟል።';
+        if (msgId) {
+          const edited = await editTelegramReply(botToken, chatId, msgId, cancelledText);
+          if (edited) return;
+        }
+        await sendTelegramReply(botToken, chatId, cancelledText);
+        return;
+      }
+
+      if (data === 'adm:lock') {
+        clearAdminAuthState(chatId, true);
+        const lockedText =
+          '🔒 <b>የዋና አድሚን መቆጣጠሪያ ክፍለ-ጊዜ ተዘግቷል።</b>\nእንደገና ለመክፈት /admin በመላክ ምስጢር ቁጥርዎን ያስገቡ።';
+        if (msgId) {
+          const edited = await editTelegramReply(botToken, chatId, msgId, lockedText);
+          if (edited) return;
+        }
+        await sendTelegramReply(botToken, chatId, lockedText);
+        return;
+      }
+
+      const adminSession = getVerifiedAdminSession(chatId, cq.from.id);
+      if (!adminSession) {
+        clearAdminAuthState(chatId, true);
+        await initiateAdminPasscodePrompt(botToken, chatId, data, cq.from.id);
+        return;
+      }
+
+      const forceRefresh = data === 'adm:home';
+      const [snapshot, extra] = await Promise.all([
+        loadSystemDataSnapshot(forceRefresh),
+        loadAdminExtraSnapshot(forceRefresh)
+      ]);
+      const reply = renderAdminCallbackSection(data, snapshot, extra);
+      if (msgId) {
+        const edited = await editTelegramReply(botToken, chatId, msgId, reply.htmlText, reply.keyboard);
+        if (edited) return;
+      }
+      await sendTelegramReply(botToken, chatId, reply.htmlText, reply.keyboard);
+      return;
+    }
+
     if (data === 'sh:help') {
       pendingIdVerifications.delete(chatId);
       clearTeacherAuthState(chatId);
+      clearAdminAuthState(chatId, false);
       const welcome = buildWelcomeMessage();
       await sendTelegramReply(botToken, chatId, welcome.htmlText, welcome.keyboard);
       return;
@@ -2216,9 +2510,10 @@ export async function handleTelegramUpdate(botToken: string, update: TelegramUpd
 
     if (data.startsWith('sid:')) {
       clearTeacherAuthState(chatId);
+      const isVerifiedAdmin = Boolean(getVerifiedAdminSession(chatId, cq.from.id));
       const uidPrefix = data.slice(4);
       const snapshot = await loadSystemDataSnapshot();
-      if (snapshot.meta.systemLocked) {
+      if (snapshot.meta.systemLocked && !isVerifiedAdmin) {
         await sendTelegramReply(
           botToken,
           chatId,
@@ -2260,13 +2555,20 @@ export async function handleTelegramUpdate(botToken: string, update: TelegramUpd
           `🆔 <code>${escapeHtml(student.id)}</code>`
         ].join('\n');
 
+        const backButton = isVerifiedAdmin
+          ? { text: '👑 ወደ ተማሪ አድሚን መዝገብ', callback_data: `adm:stu:${student.uid.slice(0, 44)}` }
+          : {
+              text: '📊 ወደ ውጤት ገጽ ተመለስ',
+              callback_data: `sg:${student.uid.slice(0, 44)}:${snapshot.meta.currentYear || '2019'}_${snapshot.meta.currentSemester || '1'}`
+            };
+
         const sent = await sendTelegramDocument(
           botToken,
           chatId,
           pdfBytes,
           `Student_ID_Card_${safeId}.pdf`,
           caption,
-          [[{ text: '📊 ወደ ውጤት ገጽ ተመለስ', callback_data: `sg:${student.uid.slice(0, 44)}:${snapshot.meta.currentYear || '2019'}_${snapshot.meta.currentSemester || '1'}` }]]
+          [[backButton]]
         );
 
         if (!sent) {
@@ -2305,6 +2607,8 @@ export async function handleTelegramUpdate(botToken: string, update: TelegramUpd
   const normalizedGreeting = lower.replace(/[!.,?]+$/g, '').trim();
   const commandToken = lower.split(/\s+/)[0].replace(/@[a-z0-9_]+$/i, '');
 
+  const fromUserId = msg.from?.id;
+
   if (
     commandToken === '/start' ||
     commandToken === '/help' ||
@@ -2317,6 +2621,7 @@ export async function handleTelegramUpdate(botToken: string, update: TelegramUpd
   ) {
     pendingIdVerifications.delete(chatId);
     clearTeacherAuthState(chatId);
+    clearAdminAuthState(chatId, false);
     const welcome = buildWelcomeMessage();
     await sendTelegramReply(botToken, chatId, welcome.htmlText, welcome.keyboard);
     return;
@@ -2325,6 +2630,7 @@ export async function handleTelegramUpdate(botToken: string, update: TelegramUpd
   if (commandToken === '/cancel' || lower === 'cancel' || lower === 'ሰርዝ' || lower === 'ተው') {
     pendingIdVerifications.delete(chatId);
     clearTeacherAuthState(chatId);
+    clearAdminAuthState(chatId, false);
     await sendTelegramReply(
       botToken,
       chatId,
@@ -2333,6 +2639,233 @@ export async function handleTelegramUpdate(botToken: string, update: TelegramUpd
         [{ text: '📢 የተማሪ ማሳወቂያዎች', callback_data: 'sn:ALL' }],
         [{ text: '👨‍🏫 የመምህራን ማስታወቂያዎች', callback_data: 'tn:TEACHERS' }]
       ]
+    );
+    return;
+  }
+
+  if (
+    commandToken === '/admin_lock' ||
+    commandToken === '/lock' ||
+    commandToken === '/logout'
+  ) {
+    pendingIdVerifications.delete(chatId);
+    clearTeacherAuthState(chatId, true);
+    clearAdminAuthState(chatId, true);
+    await sendTelegramReply(
+      botToken,
+      chatId,
+      '🔒 <b>የዋና አድሚን እና የመምህር ክፍለ-ጊዜዎች ተዘግተዋል።</b>'
+    );
+    return;
+  }
+
+  // Pending Super Admin Secret Passcode check (must verify before exposing any Admin view)
+  const activeAdminAuth = getActivePendingAdminAuth(chatId);
+  if (activeAdminAuth && !rawText.startsWith('/')) {
+    // Best-effort removal of secret passcode message from Telegram chat history
+    void callTelegramApi(botToken, 'deleteMessage', {
+      chat_id: chatId,
+      message_id: msg.message_id
+    }).catch(() => null);
+
+    if (
+      activeAdminAuth.telegramUserId !== undefined &&
+      fromUserId !== undefined &&
+      activeAdminAuth.telegramUserId !== fromUserId
+    ) {
+      await sendTelegramReply(botToken, chatId, '⚠️ እባክዎ ማረጋገጫውን የጀመረው ተጠቃሚ ብቻ ምስጢር ቁጥሩን ይላክ።');
+      return;
+    }
+
+    const lockRemainingMs = getAdminAuthLockoutRemainingMs(chatId);
+    if (lockRemainingMs > 0) {
+      clearAdminAuthState(chatId, true);
+      const mins = Math.max(1, Math.ceil(lockRemainingMs / 60_000));
+      await sendTelegramReply(
+        botToken,
+        chatId,
+        `⏳ ተደጋጋሚ የተሳሳተ ምስጢር ቁጥር ስለገባ ለ${mins} ደቂቃ ታግዷል።`
+      );
+      return;
+    }
+
+    const freshSnapshot = await loadSystemDataSnapshot(true);
+    const passcodeCfg = resolveExpectedAdminPasscode(freshSnapshot);
+    if (!passcodeCfg.configured) {
+      clearAdminAuthState(chatId, true);
+      await sendTelegramReply(
+        botToken,
+        chatId,
+        '⚠️ የዋና አድሚን ቴሌግራም ምስጢር ቁጥር አልተዘጋጀም። እባክዎ በአድሚን ፖርታል ወይም በServer Secrets ውስጥ ያስቀምጡ።'
+      );
+      return;
+    }
+
+    if (verifyAdminPasscodeTimingSafe(rawText, passcodeCfg.expected)) {
+      const targetSection = activeAdminAuth.requestedSection || 'adm:home';
+      clearAdminAuthState(chatId, false);
+      adminAuthLockouts.delete(chatId);
+      setVerifiedAdminSession(chatId, fromUserId);
+
+      const extra = await loadAdminExtraSnapshot(true);
+      const reply = renderAdminCallbackSection(targetSection, freshSnapshot, extra);
+      await sendTelegramReply(botToken, chatId, reply.htmlText, reply.keyboard);
+      return;
+    }
+
+    const nextAttempts = activeAdminAuth.attempts + 1;
+    if (nextAttempts >= 5) {
+      clearAdminAuthState(chatId, true);
+      setAdminChatLockout(chatId);
+      console.warn(`[Telegram Admin Auth] 5 failed Admin passcode attempts in chat ${chatId}; locked for 5m.`);
+      await sendTelegramReply(
+        botToken,
+        chatId,
+        '⚠️ ተደጋጋሚ የተሳሳተ የዋና አድሚን ምስጢር ቁጥር ስላስገቡ ለ5 ደቂቃ ተቆልፏል።'
+      );
+      return;
+    }
+
+    setPendingAdminAuth(chatId, {
+      ...activeAdminAuth,
+      attempts: nextAttempts,
+      expiresAt: Date.now() + PENDING_VERIFICATION_TTL_MS
+    });
+    await sendTelegramReply(
+      botToken,
+      chatId,
+      `❌ ያስገቡት የዋና አድሚን ምስጢር ቁጥር ትክክል አይደለም (ሙከራ ${nextAttempts}/5)።\nእባክዎ ትክክለኛውን ምስጢር ቁጥር ይላኩ ወይም /cancel ይበሉ።`
+    );
+    return;
+  }
+
+  // Explicit Super Admin entry commands or phrases
+  const adminCmdSection = resolveAdminSectionFromCommand(commandToken);
+  const isAdminPhrase =
+    normalizedGreeting === 'ዋና አድሚን' ||
+    normalizedGreeting === 'ዋና አዲሚን' ||
+    normalizedGreeting === 'አድሚን' ||
+    normalizedGreeting === 'አዲሚን' ||
+    normalizedGreeting === 'admin' ||
+    normalizedGreeting === 'super admin' ||
+    normalizedGreeting === 'superadmin';
+
+  if (adminCmdSection || isAdminPhrase) {
+    pendingIdVerifications.delete(chatId);
+    clearTeacherAuthState(chatId);
+    const targetSection = adminCmdSection || 'adm:home';
+    const verifiedAdmin = getVerifiedAdminSession(chatId, fromUserId);
+    if (!verifiedAdmin) {
+      await initiateAdminPasscodePrompt(botToken, chatId, targetSection, fromUserId);
+      return;
+    }
+
+    const [snapshot, extra] = await Promise.all([loadSystemDataSnapshot(true), loadAdminExtraSnapshot(true)]);
+    const reply = renderAdminCallbackSection(targetSection, snapshot, extra);
+    await sendTelegramReply(botToken, chatId, reply.htmlText, reply.keyboard);
+    return;
+  }
+
+  // Authenticated Super Admin interactive query mode (shortcuts, student/teacher/course search)
+  const activeAdminSession = getVerifiedAdminSession(chatId, fromUserId);
+  if (
+    activeAdminSession &&
+    !rawText.startsWith('/teacher') &&
+    !rawText.startsWith('/instructor') &&
+    !rawText.startsWith('/schedule') &&
+    !rawText.startsWith('/gradebook') &&
+    !rawText.startsWith('/gradesheet') &&
+    !rawText.startsWith('/marklist') &&
+    !rawText.startsWith('/notices') &&
+    !rawText.startsWith('/notice') &&
+    !rawText.startsWith('/teacher_notices')
+  ) {
+    if (lower === 'ዝጋ' || lower === 'ውጣ' || lower === 'lock' || lower === 'logout') {
+      clearAdminAuthState(chatId, true);
+      await sendTelegramReply(botToken, chatId, '🔒 <b>የዋና አድሚን ክፍለ-ጊዜ ተዘግቷል።</b>');
+      return;
+    }
+
+    const [snapshot, extra] = await Promise.all([loadSystemDataSnapshot(true), loadAdminExtraSnapshot(true)]);
+    const kwSection = resolveAdminKeywordSection(rawText);
+    if (kwSection) {
+      const reply = renderAdminCallbackSection(kwSection, snapshot, extra);
+      await sendTelegramReply(botToken, chatId, reply.htmlText, reply.keyboard);
+      return;
+    }
+
+    const stuMatches = findStudentsForAdminQuery(snapshot.students, rawText);
+    if (stuMatches.length === 1) {
+      const reply = buildAdminStudentDetailMessage(stuMatches[0], snapshot, extra);
+      await sendTelegramReply(botToken, chatId, reply.htmlText, reply.keyboard);
+      return;
+    }
+    if (stuMatches.length > 1) {
+      const btns = stuMatches.slice(0, 10).map((s) => [
+        { text: `👤 ${s.name} (${s.id})`, callback_data: `adm:stu:${s.uid.slice(0, 44)}` }
+      ]);
+      btns.push([{ text: '🏠 ዋና ማውጫ (Admin Hub)', callback_data: 'adm:home' }]);
+      await sendTelegramReply(
+        botToken,
+        chatId,
+        `🎓 ከጥያቄዎ ጋር የሚመሳሰሉ <b>${stuMatches.length}</b> ተማሪዎች ተገኝተዋል። ይምረጡ፦`,
+        btns
+      );
+      return;
+    }
+
+    const tMatches = findMatchingTeachers(snapshot.teachers, snapshot.courses, snapshot.teacherProfiles, rawText);
+    if (tMatches.length === 1) {
+      const reply = buildAdminTeacherDetailMessage(tMatches[0], snapshot);
+      await sendTelegramReply(botToken, chatId, reply.htmlText, reply.keyboard);
+      return;
+    }
+    if (tMatches.length > 1) {
+      const btns = tMatches.slice(0, 8).map((t) => [
+        {
+          text: `👨‍🏫 ${t}`,
+          callback_data: `adm:tcd:${crypto.createHash('sha1').update(t.trim()).digest('hex').slice(0, 12)}`
+        }
+      ]);
+      btns.push([{ text: '🏠 ዋና ማውጫ (Admin Hub)', callback_data: 'adm:home' }]);
+      await sendTelegramReply(
+        botToken,
+        chatId,
+        `👨‍🏫 ከጥያቄዎ ጋር የሚመሳሰሉ <b>${tMatches.length}</b> መምህራን ተገኝተዋል። ይምረጡ፦`,
+        btns
+      );
+      return;
+    }
+
+    const cMatches = findMatchingCoursesForAdmin(snapshot.courses, rawText);
+    if (cMatches.length === 1) {
+      const reply = buildAdminCourseGradebookMessage(cMatches[0], snapshot, 0);
+      await sendTelegramReply(botToken, chatId, reply.htmlText, reply.keyboard);
+      return;
+    }
+    if (cMatches.length > 1) {
+      const btns = cMatches.slice(0, 8).map((c) => [
+        {
+          text: `📘 ${c.name.slice(0, 28)} (${c.id})`,
+          callback_data: `adm:crg:${crypto.createHash('sha1').update(c.id.trim()).digest('hex').slice(0, 10)}:0`
+        }
+      ]);
+      btns.push([{ text: '🏠 ዋና ማውጫ (Admin Hub)', callback_data: 'adm:home' }]);
+      await sendTelegramReply(
+        botToken,
+        chatId,
+        `📘 ከጥያቄዎ ጋር የሚመሳሰሉ <b>${cMatches.length}</b> ኮርሶች ተገኝተዋል። ይምረጡ፦`,
+        btns
+      );
+      return;
+    }
+
+    const hub = buildAdminHubMessage(snapshot, extra);
+    await sendTelegramReply(
+      botToken,
+      chatId,
+      `⚠️ በዚህ መረጃ (<code>${escapeHtml(rawText.slice(0, 40))}</code>) የተገኘ ተማሪ/መምህር/ኮርስ የለም።\n\n${hub.htmlText}`,
+      hub.keyboard
     );
     return;
   }
