@@ -551,7 +551,7 @@ function collectAllTeacherNames(
   return out;
 }
 
-async function loadSystemDataSnapshot(forceRefresh = false): Promise<SystemDataSnapshot> {
+export async function loadSystemDataSnapshot(forceRefresh = false): Promise<SystemDataSnapshot> {
   const now = Date.now();
   if (!forceRefresh && cachedSnapshot && now - cachedSnapshot.loadedAtMs < SNAPSHOT_TTL_MS) {
     return cachedSnapshot;
@@ -708,7 +708,7 @@ export interface AdminExtraSnapshot {
 let cachedAdminExtra: AdminExtraSnapshot | null = null;
 const ADMIN_EXTRA_TTL_MS = 10_000;
 
-async function loadAdminExtraSnapshot(forceRefresh = false): Promise<AdminExtraSnapshot> {
+export async function loadAdminExtraSnapshot(forceRefresh = false): Promise<AdminExtraSnapshot> {
   const now = Date.now();
   if (!forceRefresh && cachedAdminExtra && now - cachedAdminExtra.loadedAtMs < ADMIN_EXTRA_TTL_MS) {
     return cachedAdminExtra;

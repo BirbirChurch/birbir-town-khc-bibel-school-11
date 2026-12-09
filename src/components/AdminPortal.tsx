@@ -83,6 +83,7 @@ import { SendEmailModal } from './SendEmailModal.tsx';
 import { FinanceManager } from './FinanceManager.tsx';
 import { StudentAnnouncementsManager } from './StudentAnnouncementsManager.tsx';
 import { SelectiveStudentsManager } from './SelectiveStudentsManager.tsx';
+import { PortalAiSearchPanel } from './PortalAiSearchPanel.tsx';
 import {
   useLanguage,
   formatProgram,
@@ -299,7 +300,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   telegramBotStatus
 }) => {
   const { lang, t } = useLanguage();
-  const [adminTab, setAdminTab] = useState<'security' | 'academic_calendar' | 'teachers' | 'teacher_profiles' | 'courses' | 'students' | 'selective_dropouts' | 'finance' | 'announcements' | 'graduation' | 'analytics' | 'official_signatures'>('security');
+  const [adminTab, setAdminTab] = useState<'ai_search' | 'security' | 'academic_calendar' | 'teachers' | 'teacher_profiles' | 'courses' | 'students' | 'selective_dropouts' | 'finance' | 'announcements' | 'graduation' | 'analytics' | 'official_signatures'>('security');
   const [emailModalRecipients, setEmailModalRecipients] = useState<SchoolEmailRecipient[] | null>(null);
   const [alertFilter, setAlertFilter] = useState<'all' | 'unread'>('all');
   const [isTestingStudentBot, setIsTestingStudentBot] = useState(false);
@@ -833,6 +834,20 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 </span>
               </button>
             )}
+
+            <button
+              type="button"
+              onClick={() => setAdminTab('ai_search')}
+              className={`px-3 py-2 text-xs font-extrabold rounded-xl transition-all shadow-sm flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 min-h-[38px] ${
+                adminTab === 'ai_search'
+                  ? 'bg-emerald-900 text-amber-300 ring-2 ring-emerald-500'
+                  : 'bg-emerald-700 hover:bg-emerald-800 text-white'
+              }`}
+              title={t('በሲስተሙ ውስጥ ስላሉ መረጃዎች እና ተጓዳኝ ጉዳዮች AI መፈለጊያ', 'AI Search over school records & related knowledge')}
+            >
+              <Sparkles className="w-4 h-4 text-amber-300 shrink-0" />
+              <span>{t('AI መፈለጊያ', 'AI Search')}</span>
+            </button>
           </div>
         </div>
       </div>
@@ -1014,6 +1029,18 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
 
       {/* Admin Tabs (Horizontally swipeable on mobile & tablet) */}
       <div className="flex border-b border-slate-200 gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar pb-0.5">
+        <button
+          onClick={() => setAdminTab('ai_search')}
+          className={`py-2.5 px-3.5 sm:px-4 text-xs font-bold rounded-t-xl transition-all border-b-2 flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0 min-h-[44px] ${
+            adminTab === 'ai_search'
+              ? 'border-emerald-700 text-emerald-900 bg-white shadow-xs'
+              : 'border-transparent text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          <Sparkles className="w-4 h-4 text-emerald-700 shrink-0" />
+          <span>{t('AI መፈለጊያ', 'AI Search')}</span>
+        </button>
+
         <button
           onClick={() => setAdminTab('academic_calendar')}
           className={`py-2.5 px-3.5 sm:px-4 text-xs font-bold rounded-t-xl transition-all border-b-2 flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0 min-h-[44px] ${
@@ -4626,6 +4653,22 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
           portalRole="ADMIN"
           publisherName={adminDisplayName}
           showNotify={showNotify || (() => {})}
+        />
+      )}
+
+      {/* TAB: AI Search Assistant */}
+      {adminTab === 'ai_search' && (
+        <PortalAiSearchPanel
+          role="ADMIN"
+          currentYear={currentYear}
+          currentSemester={currentSemester}
+          gradePublished={gradePublished}
+          students={students}
+          coursesCount={courses.length}
+          teachersCount={teachers.filter((trItem) => !trItem.includes('—')).length}
+          onSelectPrintTranscript={onSelectPrintTranscript}
+          onSelectIdCard={onSelectIdCard}
+          onJumpToSection={(section) => setAdminTab(section)}
         />
       )}
 

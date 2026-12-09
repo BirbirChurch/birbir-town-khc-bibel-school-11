@@ -15,6 +15,14 @@ import {
 } from './telegramStudentBot.ts';
 import { runOneWeekTeacherReminderCheck } from './teacherReminderScheduler.ts';
 import { processStudentExamSubmission } from './examGradingService.ts';
+import {
+  AI_SEARCH_MODEL,
+  resolveServerGeminiApiKey,
+  runPortalAiSearch,
+  type PortalAiHistoryTurn,
+  type PortalAiLocalHint,
+  type PortalAiRole
+} from './aiSearchService.ts';
 
 dotenv.config();
 
@@ -159,6 +167,20 @@ function checkCommsRateLimit(ipKey: string): boolean {
   }
 
   commsEmailTimestamps.push(now);
+  return true;
+}
+
+const perIpAiSearchHits = new Map<string, { count: number; resetAt: number }>();
+
+function checkAiSearchRateLimit(ipKey: string): boolean {
+  const now = Date.now();
+  const entry = perIpAiSearchHits.get(ipKey);
+  if (!entry || now > entry.resetAt) {
+    perIpAiSearchHits.set(ipKey, { count: 1, resetAt: now + 5 * 60 * 1000 });
+    return true;
+  }
+  if (entry.count >= 35) return false;
+  entry.count += 1;
   return true;
 }
 
@@ -1353,6 +1375,58 @@ app.post('/api/exams/submit', async (req: Request, res: Response) => {
     res.status(500).json({
       ok: false,
       error: err instanceof Error ? err.message : 'Exam submission grading failed'
+    });
+  }
+});
+
+// API: Check whether server-side Gemini AI Search is configured (never exposes API keys)
+app.get('/api/ai/status', (_req: Request, res: Response) => {
+  res.json({
+    ok: true,
+    configured: Boolean(resolveServerGeminiApiKey()),
+    model: AI_SEARCH_MODEL
+  });
+});
+
+// API: Admin & Dean AI Search over live school data + related external knowledge grounding
+app.post('/api/ai/search', async (req: Request, res: Response) => {
+  const clientIp = extractClientIp(req);
+  if (!checkAiSearchRateLimit(clientIp || 'ai-search')) {
+    res.status(429).json({
+      ok: false,
+      model: AI_SEARCH_MODEL,
+      error: 'Too many AI search requests. Please wait a few moments and try again.'
+    });
+    return;
+  }
+
+  try {
+    const body = (req.body || {}) as Record<string, unknown>;
+    const rawRole = String(body.role || '').trim().toUpperCase();
+    const role: PortalAiRole = rawRole === 'ADMIN' ? 'ADMIN' : 'DEAN';
+    const lang = body.lang === 'en' ? 'en' : 'am';
+    const query = typeof body.query === 'string' ? body.query : '';
+    const includeWebGrounding = body.includeWebGrounding !== false;
+    const history = Array.isArray(body.history) ? (body.history as PortalAiHistoryTurn[]) : undefined;
+    const localSnapshotHint =
+      body.localSnapshotHint && typeof body.localSnapshotHint === 'object'
+        ? (body.localSnapshotHint as PortalAiLocalHint)
+        : undefined;
+
+    const result = await runPortalAiSearch({
+      query,
+      role,
+      lang,
+      includeWebGrounding,
+      history,
+      localSnapshotHint
+    });
+    res.status(result.statusCode).json(result);
+  } catch (err: unknown) {
+    res.status(500).json({
+      ok: false,
+      model: AI_SEARCH_MODEL,
+      error: err instanceof Error ? err.message : 'AI search request failed'
     });
   }
 });

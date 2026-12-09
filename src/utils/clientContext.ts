@@ -593,4 +593,92 @@ export async function sendSchoolEmailInBatches(payload: {
   };
 }
 
+export interface PortalAiGroundingSource {
+  title: string;
+  uri: string;
+}
+
+export interface PortalAiMatchedStudent {
+  uid: string;
+  id: string;
+  name: string;
+  nameEn?: string;
+  program: 'Degree' | 'Diploma';
+  studyMode?: 'REGULAR' | 'SELECTIVE';
+  graduationStatus?: string;
+  gpaStr: string;
+  feeStatusLabel: string;
+}
+
+export interface PortalAiMatchedCourse {
+  id: string;
+  code: string;
+  name: string;
+  program: 'Degree' | 'Diploma';
+  teacher: string;
+  academicYear: string;
+  semester: string;
+  schedule: string;
+}
+
+export interface PortalAiMatchedTeacher {
+  name: string;
+  courseCount: number;
+  qualification?: string;
+}
+
+export interface PortalAiSearchResult {
+  ok: boolean;
+  model?: string;
+  answer?: string;
+  webGroundingUsed?: boolean;
+  sources?: PortalAiGroundingSource[];
+  matchedRecords?: {
+    students: PortalAiMatchedStudent[];
+    courses: PortalAiMatchedCourse[];
+    teachers: PortalAiMatchedTeacher[];
+  };
+  contextSummary?: {
+    studentsTotal: number;
+    coursesTotal: number;
+    teachersTotal: number;
+    currentYear: string;
+    currentSemester: string;
+    loadedAtIso: string;
+  };
+  error?: string;
+}
+
+export async function queryPortalAiSearch(payload: {
+  query: string;
+  role: 'ADMIN' | 'DEAN';
+  lang: 'am' | 'en';
+  includeWebGrounding?: boolean;
+  history?: Array<{ role: 'user' | 'model'; text: string }>;
+  localSnapshotHint?: {
+    currentYear?: string;
+    currentSemester?: string;
+    gradePublished?: boolean;
+    studentCount?: number;
+    courseCount?: number;
+  };
+}): Promise<PortalAiSearchResult> {
+  try {
+    const resp = await fetch('/api/ai/search', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: AbortSignal.timeout(35000),
+      body: JSON.stringify(payload)
+    });
+    const json = (await resp.json()) as PortalAiSearchResult;
+    return json;
+  } catch (err: unknown) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Network error connecting to AI Search'
+    };
+  }
+}
+
+
 

@@ -54,6 +54,7 @@ import { SendEmailModal } from './SendEmailModal.tsx';
 import { FinanceManager } from './FinanceManager.tsx';
 import { StudentAnnouncementsManager } from './StudentAnnouncementsManager.tsx';
 import { SelectiveStudentsManager } from './SelectiveStudentsManager.tsx';
+import { PortalAiSearchPanel } from './PortalAiSearchPanel.tsx';
 import { SchoolEmailRecipient } from '../utils/clientContext.ts';
 import { syncGradesToFirestore } from '../services/firebaseSync.ts';
 import {
@@ -189,7 +190,7 @@ export const DeanPortal: React.FC<DeanPortalProps> = ({
   deanDisplayName = 'Academic Dean'
 }) => {
   const { lang, t } = useLanguage();
-  const [activeTab, setActiveTab] = useState<'courses' | 'supervision' | 'transcripts' | 'selective_dropouts' | 'teachers' | 'teacher_profiles' | 'finance' | 'announcements' | 'graduation' | 'official_signatures'>('courses');
+  const [activeTab, setActiveTab] = useState<'ai_search' | 'courses' | 'supervision' | 'transcripts' | 'selective_dropouts' | 'teachers' | 'teacher_profiles' | 'finance' | 'announcements' | 'graduation' | 'official_signatures'>('courses');
   const [emailModalRecipients, setEmailModalRecipients] = useState<SchoolEmailRecipient[] | null>(null);
   const [courseProgramFilter, setCourseProgramFilter] = useState<'ALL' | ProgramType>('ALL');
   const [newYearInput, setNewYearInput] = useState('');
@@ -796,6 +797,20 @@ export const DeanPortal: React.FC<DeanPortalProps> = ({
                 </span>
               </button>
             )}
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('ai_search')}
+              className={`font-extrabold text-xs px-3 py-2 rounded-xl shadow-sm transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 min-h-[40px] ${
+                activeTab === 'ai_search'
+                  ? 'bg-emerald-900 text-amber-300 ring-2 ring-emerald-500'
+                  : 'bg-emerald-700 hover:bg-emerald-800 text-white'
+              }`}
+              title={t('በሲስተሙ ውስጥ ስላሉ መረጃዎች እና ተጓዳኝ ጉዳዮች AI መፈለጊያ', 'AI Search over school records & related knowledge')}
+            >
+              <Sparkles className="w-4 h-4 text-amber-300 shrink-0" />
+              <span>{t('AI መፈለጊያ', 'AI Search')}</span>
+            </button>
           </div>
         </div>
       </div>
@@ -893,6 +908,18 @@ export const DeanPortal: React.FC<DeanPortalProps> = ({
 
       {/* Dean Navigation Tabs */}
       <div className="flex border-b border-slate-200 gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar pb-0.5">
+        <button
+          onClick={() => setActiveTab('ai_search')}
+          className={`py-2.5 px-3.5 sm:px-4 text-xs font-bold rounded-t-xl transition-all border-b-2 flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0 min-h-[44px] ${
+            activeTab === 'ai_search'
+              ? 'border-emerald-700 text-emerald-900 bg-white shadow-xs'
+              : 'border-transparent text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          <Sparkles className="w-4 h-4 text-emerald-700 shrink-0" />
+          <span>{t('AI መፈለጊያ', 'AI Search')}</span>
+        </button>
+
         <button
           onClick={() => setActiveTab('courses')}
           className={`py-2.5 px-3.5 sm:px-4 text-xs font-bold rounded-t-xl transition-all border-b-2 flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0 min-h-[44px] ${
@@ -1854,6 +1881,28 @@ export const DeanPortal: React.FC<DeanPortalProps> = ({
           portalRole="DEAN"
           publisherName={deanDisplayName}
           showNotify={showNotify}
+        />
+      )}
+
+      {/* TAB: AI Search Assistant */}
+      {activeTab === 'ai_search' && (
+        <PortalAiSearchPanel
+          role="DEAN"
+          currentYear={currentYear}
+          currentSemester={currentSemester}
+          gradePublished={gradePublished}
+          students={students}
+          coursesCount={courses.length}
+          teachersCount={teachers.filter((trItem) => !trItem.includes('—')).length}
+          onSelectPrintTranscript={onSelectPrintTranscript}
+          onSelectIdCard={onSelectIdCard}
+          onJumpToSection={(section) => {
+            if (section === 'courses' || section === 'teachers' || section === 'finance' || section === 'announcements') {
+              setActiveTab(section);
+            } else if (section === 'students') {
+              setActiveTab('transcripts');
+            }
+          }}
         />
       )}
 
