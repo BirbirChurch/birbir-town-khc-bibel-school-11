@@ -25,9 +25,10 @@ import {
   Edit3,
   FileCode,
   Sparkles,
-  IdCard
+  IdCard,
+  Library
 } from 'lucide-react';
-import { Course, GradeBreakdown, OfficialSignaturesConfig, ProgramType, Student } from '../types.ts';
+import { Course, GradeBreakdown, LibraryBook, LibraryLoan, OfficialSignaturesConfig, ProgramType, Student } from '../types.ts';
 import { calculateGradeDetails, calculateStudentGPA, getCourseAssessmentItems, getCriterionScore, getEffectiveGradeValues, getGradeKey, isStudentEnrolledInCourse, rankStudentsByPerformance, RankedStudentEntry, resolveGradeBreakdown } from '../utils/gradeCalculations.ts';
 import { SelectiveStudentsManager } from './SelectiveStudentsManager.tsx';
 import { getCriterionColor } from './TeacherPortal.tsx';
@@ -39,6 +40,7 @@ import { GraduationManager } from './GraduationManager.tsx';
 import { MasterGradeReportPdfModal } from './MasterGradeReportPdfModal.tsx';
 import { StudentCredentialsModal } from './StudentCredentialsModal.tsx';
 import { StudentJsonImportModal } from './StudentJsonImportModal.tsx';
+import { LibraryManager } from './LibraryManager.tsx';
 import { sortStudentsByAmharicName } from '../utils/amharicSort.ts';
 import { DEFAULT_STUDENT_PASSKEYS, generateStudentPasskey } from '../data/initialData.ts';
 import {
@@ -87,6 +89,14 @@ interface RegistrarPortalProps {
   onOpenPasswordModal?: (studentUid: string, studentName: string) => void;
   onSaveCourses?: (updatedCourses: Course[]) => void;
   onOpenJsonReaderModal?: () => void;
+  libraryBooks?: LibraryBook[];
+  libraryLoans?: LibraryLoan[];
+  onSaveLibraryBook?: (book: LibraryBook) => Promise<void> | void;
+  onBatchImportLibraryBooks?: (books: LibraryBook[]) => Promise<void> | void;
+  onDeleteLibraryBook?: (bookId: string) => Promise<void> | void;
+  onIssueLibraryLoan?: (loan: LibraryLoan, updatedBook: LibraryBook) => Promise<void> | void;
+  onReturnLibraryLoan?: (loan: LibraryLoan, updatedBook?: LibraryBook) => Promise<void> | void;
+  onDeleteLibraryLoan?: (loanId: string) => Promise<void> | void;
 }
 
 export const RegistrarPortal: React.FC<RegistrarPortalProps> = ({
@@ -118,10 +128,18 @@ export const RegistrarPortal: React.FC<RegistrarPortalProps> = ({
   teachers,
   userPasswords = {},
   onOpenPasswordModal,
-  onSaveCourses
+  onSaveCourses,
+  libraryBooks = [],
+  libraryLoans = [],
+  onSaveLibraryBook,
+  onBatchImportLibraryBooks,
+  onDeleteLibraryBook,
+  onIssueLibraryLoan,
+  onReturnLibraryLoan,
+  onDeleteLibraryLoan
 }) => {
   const { lang, t } = useLanguage();
-  const [activeTab, setActiveTab] = useState<'students' | 'selective_dropouts' | 'teacher_assignments' | 'course_grades' | 'all_grades' | 'graduation'>('students');
+  const [activeTab, setActiveTab] = useState<'students' | 'selective_dropouts' | 'teacher_assignments' | 'course_grades' | 'all_grades' | 'graduation' | 'library'>('students');
   const [searchTerm, setSearchTerm] = useState('');
   const [programFilter, setProgramFilter] = useState<'ALL' | ProgramType>('ALL');
   const [genderFilter, setGenderFilter] = useState<'ALL' | 'ወንድ' | 'ሴት'>('ALL');
@@ -688,6 +706,18 @@ export const RegistrarPortal: React.FC<RegistrarPortalProps> = ({
         >
           <GraduationCap className="w-4 h-4 text-amber-500 shrink-0" />
           <span>{t('የተማራቂዎች ማህደር', 'Graduation & Alumni')}</span>
+        </button>
+
+        <button
+          onClick={() => setActiveTab('library')}
+          className={`py-2.5 px-3.5 sm:px-4 text-xs font-bold rounded-t-xl transition-all border-b-2 flex items-center gap-2 whitespace-nowrap shrink-0 min-h-[44px] cursor-pointer ${
+            activeTab === 'library'
+              ? 'border-amber-600 text-amber-900 bg-white shadow-xs'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
+          }`}
+        >
+          <Library className="w-4 h-4 text-amber-700 shrink-0" />
+          <span>{t('ላይብረሪ', 'Library')} ({libraryBooks.length})</span>
         </button>
       </div>
 
@@ -1580,6 +1610,25 @@ export const RegistrarPortal: React.FC<RegistrarPortalProps> = ({
           onSaveGrades={onSaveGrades}
           onSaveCourses={onSaveCourses}
           teachers={teachers}
+        />
+      )}
+
+      {/* TAB: Bible School Library Catalog & Circulation */}
+      {activeTab === 'library' && (
+        <LibraryManager
+          books={libraryBooks}
+          loans={libraryLoans}
+          students={students}
+          teachers={teachers || []}
+          canManageLibrary={true}
+          currentUserName="Registrar"
+          onSaveBook={onSaveLibraryBook || (() => {})}
+          onBatchImportBooks={onBatchImportLibraryBooks || (() => {})}
+          onDeleteBook={onDeleteLibraryBook || (() => {})}
+          onIssueLoan={onIssueLibraryLoan || (() => {})}
+          onReturnLoan={onReturnLibraryLoan || (() => {})}
+          onDeleteLoan={onDeleteLibraryLoan || (() => {})}
+          showNotify={showNotify}
         />
       )}
 

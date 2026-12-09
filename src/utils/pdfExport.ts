@@ -7,6 +7,7 @@ export interface PdfExportOptions {
   orientation?: 'portrait' | 'landscape';
   format?: 'a4' | 'letter';
   scale?: number;
+  fitToSinglePage?: boolean;
 }
 
 const cssColorCache = new Map<string, string>();
@@ -265,12 +266,17 @@ export async function downloadElementAsPdf(
     }
 
     const orientation = options.orientation || 'portrait';
-    const scale = options.scale || 2;
+    const isAppleTouch =
+      typeof window !== 'undefined' &&
+      (/iphone|ipad|ipod/i.test(window.navigator.userAgent) ||
+        (window.navigator.platform === 'MacIntel' && (window.navigator.maxTouchPoints || 0) > 1));
+    const requestedScale = options.scale || 2;
+    const fitToSinglePage = Boolean(options.fitToSinglePage);
     // Exact A4 document pixel width at 96 DPI (210mm ≈ 794px, 297mm ≈ 1122px)
     const docPixelWidth = orientation === 'landscape' ? 1122 : 794;
     // Desktop evaluation width so sm:/md:/lg: classes match desktop preview cleanly
     const desktopViewportWidth = orientation === 'landscape' ? 1280 : 1120;
-    const outerBufferPx = 12;
+    const outerBufferPx = fitToSinglePage ? 4 : 12;
 
     let pageBlocks = Array.from(element.querySelectorAll<HTMLElement>('.pdf-page-block'));
     if (pageBlocks.length === 0) {
@@ -346,6 +352,17 @@ export async function downloadElementAsPdf(
 
         // Will hold exact breakable row/section Y offsets measured at desktop viewport width inside onclone
         let measuredBreaksPx: Array<{ topPx: number; bottomPx: number }> = [];
+
+        // Clamp scale on Apple WebKit devices so canvas area stays safely under iOS 16.7MP limit
+        let scale = requestedScale;
+        if (isAppleTouch) {
+          const estW = stage.scrollWidth || docPixelWidth;
+          const estH = stage.scrollHeight || 1600;
+          const maxSafeArea = 14_000_000;
+          if (estW * estH * scale * scale > maxSafeArea) {
+            scale = Math.max(1.25, Math.sqrt(maxSafeArea / Math.max(1, estW * estH)));
+          }
+        }
 
         const canvas = await html2canvas(stage, {
           scale,
@@ -429,7 +446,17 @@ export async function downloadElementAsPdf(
         const mmPerPx = pageWidth / imgWidth;
         const totalHeightInMm = imgHeight * mmPerPx;
 
-        if (totalHeightInMm <= pageHeight + 2) {
+        if (fitToSinglePage) {
+          if (pageAdded) pdf.addPage();
+          const fitScale = Math.min(pageWidth / imgWidth, pageHeight / imgHeight);
+          const renderWidthMm = imgWidth * fitScale;
+          const renderHeightMm = imgHeight * fitScale;
+          const offsetX = Math.max(0, (pageWidth - renderWidthMm) / 2);
+          const offsetY = totalHeightInMm <= pageHeight ? 0 : Math.max(0, (pageHeight - renderHeightMm) / 2);
+          const imgData = canvas.toDataURL('image/jpeg', 0.96);
+          pdf.addImage(imgData, 'JPEG', offsetX, offsetY, renderWidthMm, renderHeightMm, undefined, 'FAST');
+          pageAdded = true;
+        } else if (totalHeightInMm <= pageHeight + 2) {
           if (pageAdded) pdf.addPage();
           const imgData = canvas.toDataURL('image/jpeg', 0.96);
           pdf.addImage(imgData, 'JPEG', 0, 0, pageWidth, totalHeightInMm, undefined, 'FAST');
@@ -496,6 +523,21 @@ export async function downloadElementAsPdf(
       }
     }
 
+    if (isAppleTouch && typeof navigator !== 'undefined' && typeof File !== 'undefined') {
+      try {
+        const pdfBlob = pdf.output('blob');
+        const pdfFile = new File([pdfBlob], safeName, { type: 'application/pdf' });
+        if (typeof navigator.canShare === 'function' && navigator.canShare({ files: [pdfFile] })) {
+          await navigator.share({ files: [pdfFile], title: safeName });
+          return true;
+        }
+      } catch (shareErr: unknown) {
+        if ((shareErr as { name?: string })?.name === 'AbortError') {
+          return true;
+        }
+      }
+    }
+
     try {
       pdf.save(safeName);
     } catch (saveErr) {
@@ -520,7 +562,10 @@ export async function downloadElementAsPdf(
     return true;
   } catch (err) {
     console.warn('Canvas PDF generation encountered an error, falling back to direct print window:', err);
-    printElementDirectly(elementOrId, { orientation: options.orientation });
+    printElementDirectly(elementOrId, {
+      orientation: options.orientation,
+      fitToSinglePage: options.fitToSinglePage
+    });
     return false;
   }
 }
@@ -531,7 +576,7 @@ export async function downloadElementAsPdf(
  */
 export function printElementDirectly(
   elementOrId: HTMLElement | string,
-  options?: { orientation?: 'portrait' | 'landscape' }
+  options?: { orientation?: 'portrait' | 'landscape'; fitToSinglePage?: boolean }
 ): void {
   const element =
     typeof elementOrId === 'string'
@@ -550,6 +595,7 @@ export function printElementDirectly(
     });
 
     const printOrientation = options?.orientation || 'portrait';
+    const fitToSinglePage = Boolean(options?.fitToSinglePage);
     const desktopWidthPx = printOrientation === 'landscape' ? 1240 : 1120;
     const isBwActive =
       element.classList.contains('bw-mode-active') || Boolean(element.closest('.bw-mode-active'));
@@ -586,7 +632,7 @@ export function printElementDirectly(
           <style>
             @page {
               size: A4 ${printOrientation};
-              margin: 6mm 8mm;
+              margin: ${fitToSinglePage ? '4mm 5mm' : '6mm 8mm'};
             }
             html, body {
               background: #ffffff !important;
@@ -626,7 +672,7 @@ export function printElementDirectly(
           </style>
         </head>
         <body class="${isBwActive ? 'bw-mode-active' : ''}">
-          <div style="width: 100%; background: #ffffff; padding: 8px; box-sizing: border-box;">
+          <div style="width: 100%; background: #ffffff; padding: ${fitToSinglePage ? '0' : '8px'}; box-sizing: border-box;">
             ${element.outerHTML}
           </div>
         </body>
@@ -640,11 +686,24 @@ export function printElementDirectly(
       rootClone.style.maxHeight = 'none';
       rootClone.style.overflow = 'visible';
       rootClone.style.margin = '0 auto';
+      if (fitToSinglePage) {
+        rootClone.style.pageBreakAfter = 'avoid';
+        rootClone.style.breakAfter = 'avoid';
+      }
     }
 
     const runPrint = async () => {
       try {
         await waitForAssetsReady(doc, doc.body);
+        if (fitToSinglePage && rootClone) {
+          // A4 printable height at 96dpi with ~5mm top/bottom margin
+          const maxPrintableHeightPx = printOrientation === 'landscape' ? 740 : 1070;
+          const measuredHeight = rootClone.getBoundingClientRect().height || rootClone.scrollHeight;
+          if (measuredHeight > maxPrintableHeightPx) {
+            const zoomRatio = Math.max(0.42, Math.min(1, (maxPrintableHeightPx / measuredHeight) * 0.98));
+            (rootClone.style as any).zoom = String(zoomRatio);
+          }
+        }
         iframe.contentWindow?.focus();
         iframe.contentWindow?.print();
       } catch (e) {

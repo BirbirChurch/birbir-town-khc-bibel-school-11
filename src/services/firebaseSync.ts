@@ -13,7 +13,7 @@ import {
   Unsubscribe
 } from 'firebase/firestore';
 import { db, firebaseConfig, auth } from '../firebase.ts';
-import { ActiveSessionRecord, BlockedBrowserRecord, Course, CourseExam, CourseExamAnswerKey, ExamQuestionPublic, ExamSubmission, FailedLoginAlert, FinancialLedgerEntry, getDefaultSemesterFee, GradeBreakdown, OfficialSignaturesConfig, SchoolAnnouncement, SemesterReleaseConfig, Student, StudentFeePayment, TeacherDocument, TeacherProfile } from '../types.ts';
+import { ActiveSessionRecord, BlockedBrowserRecord, Course, CourseExam, CourseExamAnswerKey, ExamQuestionPublic, ExamSubmission, FailedLoginAlert, FinancialLedgerEntry, getDefaultSemesterFee, GradeBreakdown, LibraryBook, LibraryCategoryId, LibraryLoan, OfficialSignaturesConfig, SchoolAnnouncement, SemesterReleaseConfig, Student, StudentFeePayment, TeacherDocument, TeacherProfile } from '../types.ts';
 
 // Startup Firestore connectivity probe
 async function testConnection() {
@@ -1911,3 +1911,268 @@ export async function deleteExamSubmissionFromFirestore(
     return { success: false, error: e?.message || String(e) };
   }
 }
+
+const VALID_LIBRARY_CATEGORIES: LibraryCategoryId[] = [
+  'BIBLICAL_TEXTS',
+  'OLD_TESTAMENT',
+  'NEW_TESTAMENT',
+  'HERMENEUTICS',
+  'COMMENTARIES_REFERENCE',
+  'SYSTEMATIC_THEOLOGY',
+  'BIBLICAL_LANGUAGES',
+  'CHURCH_HISTORY',
+  'PASTORAL_HOMILETICS',
+  'MISSIONS_EVANGELISM',
+  'CHRISTIAN_ED_LEADERSHIP',
+  'APOLOGETICS_ETHICS',
+  'DEVOTIONAL_GENERAL'
+];
+
+export function sanitizeLibraryBookPayload(book: LibraryBook): LibraryBook {
+  const safeId = String(book.id || `lib_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`)
+    .replace(/[^a-zA-Z0-9_\-]/g, '_')
+    .slice(0, 128);
+  const now = Date.now();
+  const createdMs = Number.isFinite(book.createdAtMs) && book.createdAtMs > 0 ? book.createdAtMs : now;
+  const totalCopies = Number.isFinite(Number(book.totalCopies))
+    ? Math.min(10000, Math.max(0, Math.round(Number(book.totalCopies))))
+    : 1;
+  const rawAvail = Number.isFinite(Number(book.availableCopies))
+    ? Math.min(totalCopies, Math.max(0, Math.round(Number(book.availableCopies))))
+    : totalCopies;
+
+  const validLangs: LibraryBook['language'][] = ['am', 'en', 'gz', 'el', 'he', 'multi'];
+  const validFormats: LibraryBook['format'][] = ['HARDCOVER', 'PAPERBACK', 'REFERENCE_ONLY', 'DIGITAL_PDF', 'AUDIO'];
+  const validStatuses: LibraryBook['status'][] = ['AVAILABLE', 'CHECKED_OUT', 'REFERENCE_ONLY', 'RESERVED', 'ARCHIVED'];
+  const validConditions: NonNullable<LibraryBook['condition']>[] = ['NEW', 'GOOD', 'FAIR', 'NEEDS_REPAIR'];
+
+  const category = VALID_LIBRARY_CATEGORIES.includes(book.category) ? book.category : 'BIBLICAL_TEXTS';
+  const format = validFormats.includes(book.format) ? book.format : 'PAPERBACK';
+  const status: LibraryBook['status'] = validStatuses.includes(book.status)
+    ? book.status
+    : format === 'REFERENCE_ONLY'
+    ? 'REFERENCE_ONLY'
+    : rawAvail === 0
+    ? 'CHECKED_OUT'
+    : 'AVAILABLE';
+
+  const out: LibraryBook = {
+    id: safeId,
+    accessionNo: String(book.accessionNo || `WES-LIB-${safeId.slice(-4)}`).trim().slice(0, 64) || `WES-LIB-${safeId.slice(-4)}`,
+    callNumber: String(book.callNumber || '220 / BS').trim().slice(0, 80) || '220 / BS',
+    category,
+    title: String(book.title || 'Untitled Book').trim().slice(0, 240) || 'Untitled Book',
+    author: String(book.author || 'Unknown Author').trim().slice(0, 200) || 'Unknown Author',
+    language: validLangs.includes(book.language) ? book.language : 'am',
+    format,
+    shelfLocation: String(book.shelfLocation || 'Shelf A-1').trim().slice(0, 80) || 'Shelf A-1',
+    totalCopies,
+    availableCopies: rawAvail,
+    status,
+    addedBy: String(book.addedBy || 'Library').trim().slice(0, 120) || 'Library',
+    createdAtIso: String(book.createdAtIso || new Date(createdMs).toISOString()).slice(0, 64),
+    createdAtMs: createdMs,
+    updatedAtIso: String(book.updatedAtIso || new Date(now).toISOString()).slice(0, 64),
+    updatedAtMs: Number.isFinite(book.updatedAtMs) && book.updatedAtMs > 0 ? book.updatedAtMs : now
+  };
+
+  if (book.deweyCode && String(book.deweyCode).trim()) out.deweyCode = String(book.deweyCode).trim().slice(0, 32);
+  if (book.lcClass && String(book.lcClass).trim()) out.lcClass = String(book.lcClass).trim().slice(0, 32);
+  if (book.titleEn && String(book.titleEn).trim()) out.titleEn = String(book.titleEn).trim().slice(0, 240);
+  if (book.subtitle && String(book.subtitle).trim()) out.subtitle = String(book.subtitle).trim().slice(0, 240);
+  if (book.coAuthors && String(book.coAuthors).trim()) out.coAuthors = String(book.coAuthors).trim().slice(0, 200);
+  if (book.publisher && String(book.publisher).trim()) out.publisher = String(book.publisher).trim().slice(0, 160);
+  if (book.publicationYear && String(book.publicationYear).trim()) out.publicationYear = String(book.publicationYear).trim().slice(0, 16);
+  if (book.edition && String(book.edition).trim()) out.edition = String(book.edition).trim().slice(0, 64);
+  if (book.isbn && String(book.isbn).trim()) out.isbn = String(book.isbn).trim().slice(0, 32);
+  if (typeof book.pages === 'number' && Number.isFinite(book.pages) && book.pages >= 0) {
+    out.pages = Math.min(50000, Math.round(book.pages));
+  }
+  if (book.condition && validConditions.includes(book.condition)) out.condition = book.condition;
+  if (Array.isArray(book.subjects) && book.subjects.length > 0) {
+    const cleanSubs = book.subjects.map((s) => String(s || '').trim().slice(0, 80)).filter(Boolean).slice(0, 10);
+    if (cleanSubs.length > 0) out.subjects = cleanSubs;
+  }
+  if (book.description && String(book.description).trim()) out.description = String(book.description).trim().slice(0, 1200);
+  if (book.resourceUrl && /^https?:\/\//i.test(String(book.resourceUrl).trim())) {
+    out.resourceUrl = String(book.resourceUrl).trim().slice(0, 500);
+  }
+  if (book.donorOrSource && String(book.donorOrSource).trim()) out.donorOrSource = String(book.donorOrSource).trim().slice(0, 160);
+  if (book.acquiredDate && String(book.acquiredDate).trim()) out.acquiredDate = String(book.acquiredDate).trim().slice(0, 32);
+  if (book.courseTags && String(book.courseTags).trim()) out.courseTags = String(book.courseTags).trim().slice(0, 120);
+
+  return out;
+}
+
+export async function upsertLibraryBookToFirestore(book: LibraryBook): Promise<{ success: boolean; book: LibraryBook; error?: string }> {
+  const payload = sanitizeLibraryBookPayload(book);
+  const path = `library_books/${payload.id}`;
+  try {
+    await setDoc(doc(db, 'library_books', payload.id), payload);
+    return { success: true, book: payload };
+  } catch (e: any) {
+    handleFirestoreError(e, OperationType.WRITE, path);
+    return { success: false, book: payload, error: e?.message || String(e) };
+  }
+}
+
+export async function batchUpsertLibraryBooksToFirestore(books: LibraryBook[]): Promise<{ success: boolean; books: LibraryBook[]; error?: string }> {
+  const cleaned = books.map(sanitizeLibraryBookPayload);
+  if (cleaned.length === 0) return { success: true, books: [] };
+  try {
+    const CHUNK_SIZE = 400;
+    for (let i = 0; i < cleaned.length; i += CHUNK_SIZE) {
+      const batch = writeBatch(db);
+      cleaned.slice(i, i + CHUNK_SIZE).forEach((b) => {
+        batch.set(doc(db, 'library_books', b.id), b);
+      });
+      await batch.commit();
+    }
+    return { success: true, books: cleaned };
+  } catch (e: any) {
+    handleFirestoreError(e, OperationType.WRITE, 'library_books');
+    return { success: false, books: cleaned, error: e?.message || String(e) };
+  }
+}
+
+export async function deleteLibraryBookFromFirestore(bookId: string): Promise<{ success: boolean; error?: string }> {
+  const safeId = bookId.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 128);
+  const path = `library_books/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'library_books', safeId));
+    return { success: true };
+  } catch (e: any) {
+    handleFirestoreError(e, OperationType.DELETE, path);
+    return { success: false, error: e?.message || String(e) };
+  }
+}
+
+export function subscribeToLibraryBooks(
+  onBooksChange: (books: LibraryBook[]) => void
+): () => void {
+  const path = 'library_books';
+  try {
+    const q = query(collection(db, path));
+    return onSnapshot(
+      q,
+      (snapshot) => {
+        const list: LibraryBook[] = [];
+        snapshot.forEach((docSnap) => {
+          const data = docSnap.data() as LibraryBook;
+          if (data && data.id && data.title) {
+            list.push(data);
+          }
+        });
+        list.sort((a, b) => (b.updatedAtMs || 0) - (a.updatedAtMs || 0));
+        onBooksChange(list);
+      },
+      (err) => {
+        handleFirestoreError(err, OperationType.LIST, path);
+      }
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+    return () => {};
+  }
+}
+
+export function sanitizeLibraryLoanPayload(loan: LibraryLoan): LibraryLoan {
+  const safeId = String(loan.id || `loan_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`)
+    .replace(/[^a-zA-Z0-9_\-]/g, '_')
+    .slice(0, 128);
+  const now = Date.now();
+  const createdMs = Number.isFinite(loan.createdAtMs) && loan.createdAtMs > 0 ? loan.createdAtMs : now;
+  const borrowerType: LibraryLoan['borrowerType'] =
+    loan.borrowerType === 'TEACHER' || loan.borrowerType === 'STAFF' ? loan.borrowerType : 'STUDENT';
+  const status: LibraryLoan['status'] =
+    loan.status === 'RETURNED' || loan.status === 'OVERDUE' ? loan.status : 'BORROWED';
+
+  const out: LibraryLoan = {
+    id: safeId,
+    bookId: String(loan.bookId || '').replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 128) || 'unknown_book',
+    accessionNo: String(loan.accessionNo || 'WES-LIB').trim().slice(0, 64) || 'WES-LIB',
+    callNumber: String(loan.callNumber || '220 / BS').trim().slice(0, 80) || '220 / BS',
+    bookTitle: String(loan.bookTitle || 'Book').trim().slice(0, 240) || 'Book',
+    borrowerType,
+    borrowerId: String(loan.borrowerId || 'unknown').trim().slice(0, 128) || 'unknown',
+    borrowerName: String(loan.borrowerName || 'Borrower').trim().slice(0, 160) || 'Borrower',
+    borrowedAtDate: String(loan.borrowedAtDate || new Date(now).toISOString().slice(0, 10)).slice(0, 32),
+    dueDate: String(loan.dueDate || new Date(now + 14 * 86400000).toISOString().slice(0, 10)).slice(0, 32),
+    status,
+    issuedBy: String(loan.issuedBy || 'Library').trim().slice(0, 120) || 'Library',
+    createdAtIso: String(loan.createdAtIso || new Date(createdMs).toISOString()).slice(0, 64),
+    createdAtMs: createdMs,
+    updatedAtIso: String(loan.updatedAtIso || new Date(now).toISOString()).slice(0, 64),
+    updatedAtMs: Number.isFinite(loan.updatedAtMs) && loan.updatedAtMs > 0 ? loan.updatedAtMs : now
+  };
+
+  if (loan.borrowerCode && String(loan.borrowerCode).trim()) out.borrowerCode = String(loan.borrowerCode).trim().slice(0, 64);
+  if (loan.program === 'Degree' || loan.program === 'Diploma') out.program = loan.program;
+  if (loan.borrowerPhone && String(loan.borrowerPhone).trim()) out.borrowerPhone = String(loan.borrowerPhone).trim().slice(0, 32);
+  if (loan.returnedAtDate && String(loan.returnedAtDate).trim()) out.returnedAtDate = String(loan.returnedAtDate).trim().slice(0, 32);
+  if (loan.notes && String(loan.notes).trim()) out.notes = String(loan.notes).trim().slice(0, 400);
+  if (loan.returnedTo && String(loan.returnedTo).trim()) out.returnedTo = String(loan.returnedTo).trim().slice(0, 120);
+  return out;
+}
+
+export async function upsertLibraryLoanAndBookInFirestore(
+  loan: LibraryLoan,
+  updatedBook?: LibraryBook
+): Promise<{ success: boolean; loan: LibraryLoan; error?: string }> {
+  const payload = sanitizeLibraryLoanPayload(loan);
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'library_loans', payload.id), payload);
+    if (updatedBook) {
+      const cleanBook = sanitizeLibraryBookPayload(updatedBook);
+      batch.set(doc(db, 'library_books', cleanBook.id), cleanBook);
+    }
+    await batch.commit();
+    return { success: true, loan: payload };
+  } catch (e: any) {
+    handleFirestoreError(e, OperationType.WRITE, `library_loans/${payload.id}`);
+    return { success: false, loan: payload, error: e?.message || String(e) };
+  }
+}
+
+export async function deleteLibraryLoanFromFirestore(loanId: string): Promise<{ success: boolean; error?: string }> {
+  const safeId = loanId.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 128);
+  const path = `library_loans/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'library_loans', safeId));
+    return { success: true };
+  } catch (e: any) {
+    handleFirestoreError(e, OperationType.DELETE, path);
+    return { success: false, error: e?.message || String(e) };
+  }
+}
+
+export function subscribeToLibraryLoans(
+  onLoansChange: (loans: LibraryLoan[]) => void
+): () => void {
+  const path = 'library_loans';
+  try {
+    const q = query(collection(db, path));
+    return onSnapshot(
+      q,
+      (snapshot) => {
+        const list: LibraryLoan[] = [];
+        snapshot.forEach((docSnap) => {
+          const data = docSnap.data() as LibraryLoan;
+          if (data && data.id && data.bookId) {
+            list.push(data);
+          }
+        });
+        list.sort((a, b) => (b.updatedAtMs || 0) - (a.updatedAtMs || 0));
+        onLoansChange(list);
+      },
+      (err) => {
+        handleFirestoreError(err, OperationType.LIST, path);
+      }
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+    return () => {};
+  }
+}
+

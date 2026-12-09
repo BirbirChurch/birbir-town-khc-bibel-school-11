@@ -5,6 +5,7 @@ import { FirebaseConnectionReport } from '../services/firebaseSync.ts';
 import { CHURCH_LOGO } from '../assets/logo.ts';
 import { useLanguage, formatRole, formatSemester } from '../utils/i18n.tsx';
 import { DualCalendarClockBar } from './DualCalendarClockBar.tsx';
+import { PWAInstallButton } from './PWAInstallButton.tsx';
 
 interface HeaderProps {
   currentUser: CurrentUser | null;
@@ -98,7 +99,7 @@ export const Header: React.FC<HeaderProps> = ({
 
   return (
     <>
-      <header className="bg-gradient-to-r from-emerald-950 via-emerald-900 to-slate-900 text-white shadow-xl sticky top-0 z-40 no-print border-b border-emerald-800/60">
+      <header className="bg-gradient-to-r from-emerald-950 via-emerald-900 to-slate-900 text-white shadow-xl sticky top-0 z-40 no-print border-b border-emerald-800/60 pt-[env(safe-area-inset-top)]">
         <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8">
           <div className="flex justify-between items-center h-14 sm:h-16 lg:h-20 gap-2 sm:gap-4">
             {/* Logo and Titles */}
@@ -128,6 +129,7 @@ export const Header: React.FC<HeaderProps> = ({
 
             {/* Desktop User Navigation (lg+) */}
             <div className="hidden lg:flex items-center justify-end gap-2 shrink-0">
+              <PWAInstallButton variant="header" />
               <LanguageSwitcher />
               {currentUser && (
                 <>
@@ -249,6 +251,7 @@ export const Header: React.FC<HeaderProps> = ({
                   <span>{unreadSecurityAlertsCount}</span>
                 </button>
               )}
+              <PWAInstallButton variant="header-compact" />
               <LanguageSwitcher compact />
               {currentUser && (
                 <button
@@ -357,6 +360,7 @@ export const Header: React.FC<HeaderProps> = ({
 
               {/* Mobile Quick Actions Grid */}
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                <PWAInstallButton variant="mobile-menu" />
                 {onDownloadFullBackup && (currentUser.role === 'ADMIN' || currentUser.role === 'DEAN' || currentUser.role === 'REGISTRAR') && (
                   <button
                     onClick={() => handleMobileAction(onDownloadFullBackup)}

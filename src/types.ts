@@ -38,6 +38,7 @@ export interface Student {
   droppedOutReason?: string; // ትምህርት ያቋረጡበት ምክንያት
   graduationYear?: string; // የተመረቁበት የትምህርት ዘመን (ዓ.ም)
   graduationSemester?: string; // የተመረቁበት ሴሚስተር
+  graduationDate?: string; // የተማሪ መመረቂያ ቀን
   graduationApprovedBy?: {
     admin?: boolean;     // የዋና አድሚን ይሁንታ
     dean?: boolean;      // የዋና ዲን ይሁንታ
@@ -453,4 +454,101 @@ export interface ExamSubmission {
   submittedAtMs: number;
 }
 
+export type LibraryCategoryId =
+  | 'BIBLICAL_TEXTS'
+  | 'OLD_TESTAMENT'
+  | 'NEW_TESTAMENT'
+  | 'HERMENEUTICS'
+  | 'COMMENTARIES_REFERENCE'
+  | 'SYSTEMATIC_THEOLOGY'
+  | 'BIBLICAL_LANGUAGES'
+  | 'CHURCH_HISTORY'
+  | 'PASTORAL_HOMILETICS'
+  | 'MISSIONS_EVANGELISM'
+  | 'CHRISTIAN_ED_LEADERSHIP'
+  | 'APOLOGETICS_ETHICS'
+  | 'DEVOTIONAL_GENERAL';
 
+export type LibraryBookFormat =
+  | 'HARDCOVER'
+  | 'PAPERBACK'
+  | 'REFERENCE_ONLY'
+  | 'DIGITAL_PDF'
+  | 'AUDIO';
+
+export type LibraryBookCondition = 'NEW' | 'GOOD' | 'FAIR' | 'NEEDS_REPAIR';
+
+export type LibraryBookStatus =
+  | 'AVAILABLE'
+  | 'CHECKED_OUT'
+  | 'REFERENCE_ONLY'
+  | 'RESERVED'
+  | 'ARCHIVED';
+
+export type LibraryBookLanguage = 'am' | 'en' | 'gz' | 'el' | 'he' | 'multi';
+
+export interface LibraryBook {
+  id: string;
+  accessionNo: string;
+  callNumber: string;
+  deweyCode?: string;
+  lcClass?: string;
+  category: LibraryCategoryId;
+  title: string;
+  titleEn?: string;
+  subtitle?: string;
+  author: string;
+  coAuthors?: string;
+  publisher?: string;
+  publicationYear?: string;
+  edition?: string;
+  isbn?: string;
+  language: LibraryBookLanguage;
+  pages?: number;
+  format: LibraryBookFormat;
+  shelfLocation: string;
+  totalCopies: number;
+  availableCopies: number;
+  status: LibraryBookStatus;
+  condition?: LibraryBookCondition;
+  subjects?: string[];
+  description?: string;
+  resourceUrl?: string;
+  donorOrSource?: string;
+  acquiredDate?: string;
+  courseTags?: string;
+  addedBy: string;
+  createdAtIso: string;
+  createdAtMs: number;
+  updatedAtIso: string;
+  updatedAtMs: number;
+}
+
+export type LibraryLoanBorrowerType = 'STUDENT' | 'TEACHER' | 'STAFF';
+
+export type LibraryLoanStatus = 'BORROWED' | 'RETURNED' | 'OVERDUE';
+
+export interface LibraryLoan {
+  id: string;
+  bookId: string;
+  accessionNo: string;
+  callNumber: string;
+  bookTitle: string;
+  borrowerType: LibraryLoanBorrowerType;
+  borrowerId: string;
+  borrowerCode?: string;
+  borrowerName: string;
+  program?: ProgramType;
+  borrowerPhone?: string;
+  borrowedAtDate: string;
+  dueDate: string;
+  returnedAtDate?: string;
+  status: LibraryLoanStatus;
+  notes?: string;
+  issuedBy: string;
+  returnedTo?: string;
+  createdAtIso: string;
+  createdAtMs: number;
+  updatedAtIso: string;
+  updatedAtMs: number;
+}

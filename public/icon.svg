@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <radialGradient id="bgGrad" cx="50%" cy="45%" r="55%">
+      <stop offset="0%" stop-color="#065f46"/>
+      <stop offset="65%" stop-color="#064e3b"/>
+      <stop offset="100%" stop-color="#022c22"/>
+    </radialGradient>
+    <linearGradient id="goldGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#fef08a"/>
+      <stop offset="45%" stop-color="#f59e0b"/>
+      <stop offset="100%" stop-color="#b45309"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Full-bleed rounded background -->
+  <rect width="512" height="512" rx="96" fill="url(#bgGrad)"/>
+
+  <!-- Gold Seal Rings -->
+  <circle cx="256" cy="256" r="218" fill="none" stroke="url(#goldGrad)" stroke-width="14"/>
+  <circle cx="256" cy="256" r="196" fill="none" stroke="#fbbf24" stroke-width="3" stroke-dasharray="10,8" opacity="0.85"/>
+  <circle cx="256" cy="256" r="172" fill="#022c22" stroke="url(#goldGrad)" stroke-width="5"/>
+
+  <!-- Subtle Divine Rays -->
+  <g opacity="0.28" stroke="#fde047" stroke-width="3">
+    <line x1="256" y1="240" x2="256" y2="96"/>
+    <line x1="256" y1="240" x2="364" y2="132"/>
+    <line x1="256" y1="240" x2="400" y2="240"/>
+    <line x1="256" y1="240" x2="364" y2="348"/>
+    <line x1="256" y1="240" x2="148" y2="348"/>
+    <line x1="256" y1="240" x2="112" y2="240"/>
+    <line x1="256" y1="240" x2="148" y2="132"/>
+  </g>
+
+  <!-- Radiant Cross Above Bible -->
+  <g transform="translate(256, 178)">
+    <rect x="-10" y="-66" width="20" height="100" rx="5" fill="url(#goldGrad)" stroke="#78350f" stroke-width="2"/>
+    <rect x="-40" y="-40" width="80" height="20" rx="5" fill="url(#goldGrad)" stroke="#78350f" stroke-width="2"/>
+    <circle cx="0" cy="-30" r="8" fill="#fef08a"/>
+  </g>
+
+  <!-- Open Bible -->
+  <g transform="translate(256, 274)">
+    <path d="M-112 14 C -66 32, -24 22, 0 36 C 24 22, 66 32, 112 14 L 106 86 C 62 100, 24 90, 0 104 C -24 90, -62 100, -106 86 Z" fill="#78350f" stroke="#451a03" stroke-width="3"/>
+    <path d="M-104 8 C -62 26, -20 16, 0 30 L 0 92 C -20 78, -62 88, -98 74 Z" fill="#fefce8" stroke="#d97706" stroke-width="2"/>
+    <path d="M104 8 C 62 26, 20 16, 0 30 L 0 92 C 20 78, 62 88, 98 74 Z" fill="#fefce8" stroke="#d97706" stroke-width="2"/>
+    <line x1="-88" y1="30" x2="-16" y2="44" stroke="#b45309" stroke-width="4" stroke-linecap="round"/>
+    <line x1="-88" y1="46" x2="-16" y2="60" stroke="#b45309" stroke-width="4" stroke-linecap="round"/>
+    <line x1="-88" y1="62" x2="-16" y2="76" stroke="#b45309" stroke-width="4" stroke-linecap="round"/>
+    <line x1="16" y1="44" x2="88" y2="30" stroke="#b45309" stroke-width="4" stroke-linecap="round"/>
+    <line x1="16" y1="60" x2="88" y2="46" stroke="#b45309" stroke-width="4" stroke-linecap="round"/>
+    <line x1="16" y1="76" x2="88" y2="62" stroke="#b45309" stroke-width="4" stroke-linecap="round"/>
+    <path d="M0 30 Q 8 72 12 112 L 0 102 L -12 112 Q -6 72 0 30" fill="#dc2626"/>
+  </g>
+
+  <!-- Olive Branch Accents -->
+  <g fill="#34d399">
+    <circle cx="122" cy="288" r="6"/>
+    <circle cx="112" cy="312" r="7"/>
+    <circle cx="126" cy="336" r="7"/>
+    <circle cx="390" cy="288" r="6"/>
+    <circle cx="400" cy="312" r="7"/>
+    <circle cx="386" cy="336" r="7"/>
+  </g>
+</svg>

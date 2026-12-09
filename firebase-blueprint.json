@@ -332,6 +332,78 @@
         "submittedAtMs": { "type": "number" }
       },
       "required": ["id", "examId", "courseId", "courseName", "academicYear", "semester", "studentUid", "studentId", "studentName", "program", "targetCriterionId", "targetCriterionLabel", "targetCriterionMax", "earnedPoints", "totalPoints", "percentage", "scaledScore", "answers", "gradedItems", "submittedAtIso", "submittedAtMs"]
+    },
+    "LibraryBook": {
+      "title": "LibraryBook",
+      "description": "Bible School Library book catalog entry using Dewey Decimal (220-299) and Library of Congress (BS/BR/BT/BV/BX) theological cataloging standards",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "accessionNo": { "type": "string", "maxLength": 64 },
+        "callNumber": { "type": "string", "maxLength": 80 },
+        "deweyCode": { "type": "string", "maxLength": 32 },
+        "lcClass": { "type": "string", "maxLength": 32 },
+        "category": { "type": "string", "enum": ["BIBLICAL_TEXTS", "OLD_TESTAMENT", "NEW_TESTAMENT", "HERMENEUTICS", "COMMENTARIES_REFERENCE", "SYSTEMATIC_THEOLOGY", "BIBLICAL_LANGUAGES", "CHURCH_HISTORY", "PASTORAL_HOMILETICS", "MISSIONS_EVANGELISM", "CHRISTIAN_ED_LEADERSHIP", "APOLOGETICS_ETHICS", "DEVOTIONAL_GENERAL"] },
+        "title": { "type": "string", "maxLength": 240 },
+        "titleEn": { "type": "string", "maxLength": 240 },
+        "subtitle": { "type": "string", "maxLength": 240 },
+        "author": { "type": "string", "maxLength": 200 },
+        "coAuthors": { "type": "string", "maxLength": 200 },
+        "publisher": { "type": "string", "maxLength": 160 },
+        "publicationYear": { "type": "string", "maxLength": 16 },
+        "edition": { "type": "string", "maxLength": 64 },
+        "isbn": { "type": "string", "maxLength": 32 },
+        "language": { "type": "string", "enum": ["am", "en", "gz", "el", "he", "multi"] },
+        "pages": { "type": "number" },
+        "format": { "type": "string", "enum": ["HARDCOVER", "PAPERBACK", "REFERENCE_ONLY", "DIGITAL_PDF", "AUDIO"] },
+        "shelfLocation": { "type": "string", "maxLength": 80 },
+        "totalCopies": { "type": "number" },
+        "availableCopies": { "type": "number" },
+        "status": { "type": "string", "enum": ["AVAILABLE", "CHECKED_OUT", "REFERENCE_ONLY", "RESERVED", "ARCHIVED"] },
+        "condition": { "type": "string", "enum": ["NEW", "GOOD", "FAIR", "NEEDS_REPAIR"] },
+        "subjects": { "type": "array" },
+        "description": { "type": "string", "maxLength": 1200 },
+        "resourceUrl": { "type": "string", "maxLength": 500 },
+        "donorOrSource": { "type": "string", "maxLength": 160 },
+        "acquiredDate": { "type": "string", "maxLength": 32 },
+        "courseTags": { "type": "string", "maxLength": 120 },
+        "addedBy": { "type": "string", "maxLength": 120 },
+        "createdAtIso": { "type": "string", "maxLength": 64 },
+        "createdAtMs": { "type": "number" },
+        "updatedAtIso": { "type": "string", "maxLength": 64 },
+        "updatedAtMs": { "type": "number" }
+      },
+      "required": ["id", "accessionNo", "callNumber", "category", "title", "author", "language", "format", "shelfLocation", "totalCopies", "availableCopies", "status", "addedBy", "createdAtIso", "createdAtMs", "updatedAtIso", "updatedAtMs"]
+    },
+    "LibraryLoan": {
+      "title": "LibraryLoan",
+      "description": "Bible School Library circulation record tracking book borrowing and returns by students, instructors, and staff",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "bookId": { "type": "string", "maxLength": 128 },
+        "accessionNo": { "type": "string", "maxLength": 64 },
+        "callNumber": { "type": "string", "maxLength": 80 },
+        "bookTitle": { "type": "string", "maxLength": 240 },
+        "borrowerType": { "type": "string", "enum": ["STUDENT", "TEACHER", "STAFF"] },
+        "borrowerId": { "type": "string", "maxLength": 128 },
+        "borrowerCode": { "type": "string", "maxLength": 64 },
+        "borrowerName": { "type": "string", "maxLength": 160 },
+        "program": { "type": "string", "enum": ["Degree", "Diploma"] },
+        "borrowerPhone": { "type": "string", "maxLength": 32 },
+        "borrowedAtDate": { "type": "string", "maxLength": 32 },
+        "dueDate": { "type": "string", "maxLength": 32 },
+        "returnedAtDate": { "type": "string", "maxLength": 32 },
+        "status": { "type": "string", "enum": ["BORROWED", "RETURNED", "OVERDUE"] },
+        "notes": { "type": "string", "maxLength": 400 },
+        "issuedBy": { "type": "string", "maxLength": 120 },
+        "returnedTo": { "type": "string", "maxLength": 120 },
+        "createdAtIso": { "type": "string", "maxLength": 64 },
+        "createdAtMs": { "type": "number" },
+        "updatedAtIso": { "type": "string", "maxLength": 64 },
+        "updatedAtMs": { "type": "number" }
+      },
+      "required": ["id", "bookId", "accessionNo", "callNumber", "bookTitle", "borrowerType", "borrowerId", "borrowerName", "borrowedAtDate", "dueDate", "status", "issuedBy", "createdAtIso", "createdAtMs", "updatedAtIso", "updatedAtMs"]
     }
   },
   "firestore": {
@@ -410,6 +482,14 @@
     "/exam_submissions/{submissionId}": {
       "schema": "ExamSubmission",
       "description": "Automatically graded student exam submissions"
+    },
+    "/library_books/{bookId}": {
+      "schema": "LibraryBook",
+      "description": "Bible School Library book catalog entries following theological library standards"
+    },
+    "/library_loans/{loanId}": {
+      "schema": "LibraryLoan",
+      "description": "Bible School Library circulation borrowing and return records"
     }
   }
 }

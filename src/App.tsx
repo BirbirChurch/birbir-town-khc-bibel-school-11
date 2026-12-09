@@ -18,6 +18,7 @@ import { DailyVerseBanner } from './components/DailyVerseBanner.tsx';
 import { HistoricalArchiveModal } from './components/HistoricalArchiveModal.tsx';
 import { GradeReleaseManagerModal } from './components/GradeReleaseManagerModal.tsx';
 import { UniversalJsonReaderModal, JsonImportPayload } from './components/UniversalJsonReaderModal.tsx';
+import { OfflineIndicator } from './components/OfflineIndicator.tsx';
 import { firebaseConfig } from './firebase.ts';
 import { getStoredChurchLogo, saveChurchLogo, DEFAULT_CHURCH_LOGO, loadPersistentChurchLogo } from './assets/logo.ts';
 import { loadPersistentOfficialConfig } from './components/OfficialSignaturesManager.tsx';
@@ -36,7 +37,7 @@ import {
 } from './data/initialData.ts';
 import { sortStudentsByAmharicName } from './utils/amharicSort.ts';
 import { normalizeStudentIdentityRecord } from './utils/studentIdentity.ts';
-import { ActiveSessionRecord, Course, CourseExam, CourseExamAnswerKey, CurrentUser, ExamSubmission, FailedLoginAlert, FailedLoginReason, BlockedBrowserRecord, FinancialLedgerEntry, GradeBreakdown, OfficialSignaturesConfig, SchoolAnnouncement, SemesterReleaseConfig, Student, StudentFeePayment, StudentStudyMode, SystemNotification, TeacherProfile, UserRole } from './types.ts';
+import { ActiveSessionRecord, Course, CourseExam, CourseExamAnswerKey, CurrentUser, ExamSubmission, FailedLoginAlert, FailedLoginReason, BlockedBrowserRecord, FinancialLedgerEntry, GradeBreakdown, LibraryBook, LibraryLoan, OfficialSignaturesConfig, SchoolAnnouncement, SemesterReleaseConfig, Student, StudentFeePayment, StudentStudyMode, SystemNotification, TeacherProfile, UserRole } from './types.ts';
 import { useLanguage, formatRole, formatCourseTitle, formatProgram } from './utils/i18n.tsx';
 import { Ban, Globe } from 'lucide-react';
 import { auth } from './firebase.ts';
@@ -109,6 +110,13 @@ import {
   subscribeToSchoolAnnouncements,
   subscribeToCourseExams,
   subscribeToExamSubmissions,
+  upsertLibraryBookToFirestore,
+  batchUpsertLibraryBooksToFirestore,
+  deleteLibraryBookFromFirestore,
+  subscribeToLibraryBooks,
+  upsertLibraryLoanAndBookInFirestore,
+  deleteLibraryLoanFromFirestore,
+  subscribeToLibraryLoans,
   FirebaseConnectionReport
 } from './services/firebaseSync.ts';
 
@@ -589,6 +597,24 @@ export default function App() {
   const [examSubmissions, setExamSubmissions] = useState<ExamSubmission[]>(() => {
     try {
       const stored = localStorage.getItem('bk_exam_submissions');
+      return stored ? JSON.parse(stored) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  // Bible School Library Catalog & Book Loans
+  const [libraryBooks, setLibraryBooks] = useState<LibraryBook[]>(() => {
+    try {
+      const stored = localStorage.getItem('bk_library_books');
+      return stored ? JSON.parse(stored) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [libraryLoans, setLibraryLoans] = useState<LibraryLoan[]>(() => {
+    try {
+      const stored = localStorage.getItem('bk_library_loans');
       return stored ? JSON.parse(stored) : [];
     } catch {
       return [];
@@ -2047,6 +2073,25 @@ export default function App() {
       }
     }
 
+    // Subscribe to Bible School Library Catalog & Circulation for all logged-in roles
+    unsubs.push(
+      subscribeToLibraryBooks((remoteBooks) => {
+        setLibraryBooks(remoteBooks);
+        try {
+          localStorage.setItem('bk_library_books', JSON.stringify(remoteBooks));
+        } catch (_) {}
+      })
+    );
+
+    unsubs.push(
+      subscribeToLibraryLoans((remoteLoans) => {
+        setLibraryLoans(remoteLoans);
+        try {
+          localStorage.setItem('bk_library_loans', JSON.stringify(remoteLoans));
+        } catch (_) {}
+      })
+    );
+
     return () => {
       unsubs.forEach((fn) => fn());
     };
@@ -2606,6 +2651,155 @@ export default function App() {
     } else {
       showNotification(
         t(`ማሳወቂያው በአካባቢ ተሰርዟል (Cloud note: ${res.error || 'offline'})`, `Announcement removed locally (Cloud note: ${res.error || 'offline'})`),
+        'warning'
+      );
+    }
+  };
+
+  // Bible School Library handlers (Catalog, Batch Excel/CSV/JSON Import, Circulation Loans)
+  const handleSaveLibraryBook = async (book: LibraryBook) => {
+    setLibraryBooks((prev) => {
+      const idx = prev.findIndex((b) => b.id === book.id);
+      const next = idx >= 0 ? prev.map((b, i) => (i === idx ? book : b)) : [book, ...prev];
+      try {
+        localStorage.setItem('bk_library_books', JSON.stringify(next));
+      } catch (_) {}
+      return next;
+    });
+    const res = await upsertLibraryBookToFirestore(book);
+    if (res.success) {
+      showNotification(
+        t(`መጽሐፍ "${book.title}" በላይብረሪ ካታሎግ ተመዝግቧል!`, `Book "${book.title}" saved to library catalog!`),
+        'success'
+      );
+    } else {
+      showNotification(
+        t(`መጽሐፉ በአካባቢ ተቀምጧል (Cloud note: ${res.error || 'offline'})`, `Book saved locally (Cloud note: ${res.error || 'offline'})`),
+        'warning'
+      );
+    }
+  };
+
+  const handleBatchImportLibraryBooks = async (booksToImport: LibraryBook[]) => {
+    if (!booksToImport || booksToImport.length === 0) return;
+    setLibraryBooks((prev) => {
+      const map = new Map(prev.map((b) => [b.id, b]));
+      booksToImport.forEach((b) => map.set(b.id, b));
+      const next = Array.from(map.values()).sort((a, b) => (b.updatedAtMs || 0) - (a.updatedAtMs || 0));
+      try {
+        localStorage.setItem('bk_library_books', JSON.stringify(next));
+      } catch (_) {}
+      return next;
+    });
+    const res = await batchUpsertLibraryBooksToFirestore(booksToImport);
+    if (res.success) {
+      showNotification(
+        t(`${booksToImport.length} መጽሐፍት በስኬት ወደ ላይብረሪ ተገብተዋል!`, `${booksToImport.length} books imported to library catalog!`),
+        'success'
+      );
+    } else {
+      showNotification(
+        t(`መጽሐፍቱ በአካባቢ ተቀምጠዋል (Cloud note: ${res.error || 'offline'})`, `Books saved locally (Cloud note: ${res.error || 'offline'})`),
+        'warning'
+      );
+    }
+  };
+
+  const handleDeleteLibraryBook = async (bookId: string) => {
+    setLibraryBooks((prev) => {
+      const next = prev.filter((b) => b.id !== bookId);
+      try {
+        localStorage.setItem('bk_library_books', JSON.stringify(next));
+      } catch (_) {}
+      return next;
+    });
+    const res = await deleteLibraryBookFromFirestore(bookId);
+    if (res.success) {
+      showNotification(t('መጽሐፉ ከላይብረሪ መዝገብ ተሰርዟል።', 'Book deleted from library catalog.'), 'info');
+    } else {
+      showNotification(
+        t(`መጽሐፉ በአካባቢ ተሰርዟል (Cloud note: ${res.error || 'offline'})`, `Book removed locally (Cloud note: ${res.error || 'offline'})`),
+        'warning'
+      );
+    }
+  };
+
+  const handleIssueLibraryLoan = async (loan: LibraryLoan, updatedBook: LibraryBook) => {
+    setLibraryLoans((prev) => {
+      const idx = prev.findIndex((l) => l.id === loan.id);
+      const next = idx >= 0 ? prev.map((l, i) => (i === idx ? loan : l)) : [loan, ...prev];
+      try {
+        localStorage.setItem('bk_library_loans', JSON.stringify(next));
+      } catch (_) {}
+      return next;
+    });
+    setLibraryBooks((prev) => {
+      const next = prev.map((b) => (b.id === updatedBook.id ? updatedBook : b));
+      try {
+        localStorage.setItem('bk_library_books', JSON.stringify(next));
+      } catch (_) {}
+      return next;
+    });
+    const res = await upsertLibraryLoanAndBookInFirestore(loan, updatedBook);
+    if (res.success) {
+      showNotification(
+        t(`"${loan.bookTitle}" ለ${loan.borrowerName} ተውሷል!`, `Issued "${loan.bookTitle}" to ${loan.borrowerName}!`),
+        'success'
+      );
+    } else {
+      showNotification(
+        t(`ውሰቱ በአካባቢ ተመዝግቧል (Cloud note: ${res.error || 'offline'})`, `Loan recorded locally (Cloud note: ${res.error || 'offline'})`),
+        'warning'
+      );
+    }
+  };
+
+  const handleReturnLibraryLoan = async (loan: LibraryLoan, updatedBook?: LibraryBook) => {
+    setLibraryLoans((prev) => {
+      const idx = prev.findIndex((l) => l.id === loan.id);
+      const next = idx >= 0 ? prev.map((l, i) => (i === idx ? loan : l)) : [loan, ...prev];
+      try {
+        localStorage.setItem('bk_library_loans', JSON.stringify(next));
+      } catch (_) {}
+      return next;
+    });
+    if (updatedBook) {
+      setLibraryBooks((prev) => {
+        const next = prev.map((b) => (b.id === updatedBook.id ? updatedBook : b));
+        try {
+          localStorage.setItem('bk_library_books', JSON.stringify(next));
+        } catch (_) {}
+        return next;
+      });
+    }
+    const res = await upsertLibraryLoanAndBookInFirestore(loan, updatedBook);
+    if (res.success) {
+      showNotification(
+        t(`"${loan.bookTitle}" በተሳካ ሁኔታ ተመልሷል!`, `"${loan.bookTitle}" returned to library!`),
+        'success'
+      );
+    } else {
+      showNotification(
+        t(`መመለሱ በአካባቢ ተመዝግቧል (Cloud note: ${res.error || 'offline'})`, `Return saved locally (Cloud note: ${res.error || 'offline'})`),
+        'warning'
+      );
+    }
+  };
+
+  const handleDeleteLibraryLoan = async (loanId: string) => {
+    setLibraryLoans((prev) => {
+      const next = prev.filter((l) => l.id !== loanId);
+      try {
+        localStorage.setItem('bk_library_loans', JSON.stringify(next));
+      } catch (_) {}
+      return next;
+    });
+    const res = await deleteLibraryLoanFromFirestore(loanId);
+    if (res.success) {
+      showNotification(t('የውሰት መዝገቡ ተሰርዟል።', 'Loan record deleted.'), 'info');
+    } else {
+      showNotification(
+        t(`መዝገቡ በአካባቢ ተሰርዟል (Cloud note: ${res.error || 'offline'})`, `Loan removed locally (Cloud note: ${res.error || 'offline'})`),
         'warning'
       );
     }
@@ -3312,6 +3506,7 @@ export default function App() {
         notifications={notifications}
         onDismiss={handleDismissNotification}
       />
+      <OfflineIndicator />
 
       {/* Main Header */}
       <Header
@@ -3495,6 +3690,14 @@ export default function App() {
                 onDeleteAnnouncement={handleDeleteAnnouncement}
                 adminDisplayName={currentUser.name}
                 telegramBotStatus={telegramBotStatus}
+                libraryBooks={libraryBooks}
+                libraryLoans={libraryLoans}
+                onSaveLibraryBook={handleSaveLibraryBook}
+                onBatchImportLibraryBooks={handleBatchImportLibraryBooks}
+                onDeleteLibraryBook={handleDeleteLibraryBook}
+                onIssueLibraryLoan={handleIssueLibraryLoan}
+                onReturnLibraryLoan={handleReturnLibraryLoan}
+                onDeleteLibraryLoan={handleDeleteLibraryLoan}
               />
             )}
 
@@ -3566,6 +3769,14 @@ export default function App() {
                 onSaveAnnouncement={handleSaveAnnouncement}
                 onDeleteAnnouncement={handleDeleteAnnouncement}
                 deanDisplayName={currentUser.name}
+                libraryBooks={libraryBooks}
+                libraryLoans={libraryLoans}
+                onSaveLibraryBook={handleSaveLibraryBook}
+                onBatchImportLibraryBooks={handleBatchImportLibraryBooks}
+                onDeleteLibraryBook={handleDeleteLibraryBook}
+                onIssueLibraryLoan={handleIssueLibraryLoan}
+                onReturnLibraryLoan={handleReturnLibraryLoan}
+                onDeleteLibraryLoan={handleDeleteLibraryLoan}
               />
             )}
 
@@ -3613,6 +3824,14 @@ export default function App() {
                 userPasswords={userPasswords}
                 onOpenPasswordModal={(uid, name) => setPasswordModalData({ isOpen: true, targetKey: uid, displayName: name })}
                 onSaveCourses={handleSaveCoursesBatch}
+                libraryBooks={libraryBooks}
+                libraryLoans={libraryLoans}
+                onSaveLibraryBook={handleSaveLibraryBook}
+                onBatchImportLibraryBooks={handleBatchImportLibraryBooks}
+                onDeleteLibraryBook={handleDeleteLibraryBook}
+                onIssueLibraryLoan={handleIssueLibraryLoan}
+                onReturnLibraryLoan={handleReturnLibraryLoan}
+                onDeleteLibraryLoan={handleDeleteLibraryLoan}
               />
             )}
 
@@ -3640,6 +3859,14 @@ export default function App() {
                 onExamKeysLoaded={handleExamKeysLoaded}
                 onExamSubmissionUpserted={handleExamSubmissionUpserted}
                 onExamSubmissionDeleted={handleExamSubmissionDeleted}
+                libraryBooks={libraryBooks}
+                libraryLoans={libraryLoans}
+                onSaveLibraryBook={handleSaveLibraryBook}
+                onBatchImportLibraryBooks={handleBatchImportLibraryBooks}
+                onDeleteLibraryBook={handleDeleteLibraryBook}
+                onIssueLibraryLoan={handleIssueLibraryLoan}
+                onReturnLibraryLoan={handleReturnLibraryLoan}
+                onDeleteLibraryLoan={handleDeleteLibraryLoan}
               />
             )}
 
@@ -3681,6 +3908,8 @@ export default function App() {
                   setTranscriptStudent(activeStudent);
                 }}
                 onOpenIdCard={() => setIdCardStudent(activeStudent)}
+                libraryBooks={libraryBooks}
+                libraryLoans={libraryLoans}
               />
             )}
           </>

@@ -128,14 +128,25 @@ export function resolveServerGeminiApiKey(): string | null {
   return raw;
 }
 
+const QUERY_STOP_WORDS = new Set([
+  'the', 'and', 'for', 'are', 'with', 'from', 'that', 'this', 'what', 'who', 'whom', 'which',
+  'when', 'where', 'how', 'many', 'much', 'all', 'any', 'list', 'show', 'give', 'tell', 'about',
+  'student', 'students', 'course', 'courses', 'teacher', 'teachers', 'instructor', 'instructors',
+  'grade', 'grades', 'gpa', 'fee', 'fees', 'tuition', 'system', 'school', 'today', 'status',
+  'ስንት', 'እነማን', 'ማን', 'ምን', 'የት', 'የትኛው', 'የትኞቹ', 'እንዴት', 'መቼ', 'ለምን', 'ውስጥ',
+  'በሲስተሙ', 'ሲስተሙ', 'ስለ', 'ናቸው', 'ነው', 'አሉ', 'አለ', 'ሁሉም', 'ሁሉንም', 'ዝርዝር', 'ዘርዝር',
+  'አሳየኝ', 'ንገረኝ', 'ስጠኝ', 'ተማሪ', 'ተማሪዎች', 'ተማሪዎችን', 'ኮርስ', 'ኮርሶች', 'መምህር', 'መምህራን',
+  'ውጤት', 'ውጤቶች', 'ክፍያ', 'ደህንነት', 'ዛሬ', 'ያለው', 'መረጃ', 'ተጓዳኝ', 'ሌሎችም'
+]);
+
 function tokenizeQuery(rawQuery: string): string[] {
   const cleaned = String(rawQuery || '')
-    .replace(/[?!.,;:"'()[\]{}<>/\\|+*@#%^&~`]/g, ' ')
+    .replace(/[?!.,;:"'()[\]{}<>/\\|+*@#%^&~`።፣፤፥]/g, ' ')
     .trim();
   const tokens = cleaned
     .split(/\s+/)
     .map((t) => t.trim())
-    .filter((t) => t.length >= 2);
+    .filter((t) => t.length >= 2 && !QUERY_STOP_WORDS.has(t.toLowerCase()));
   return Array.from(new Set(tokens)).slice(0, 14);
 }
 
@@ -308,50 +319,59 @@ export function buildPortalAiContext(params: {
   const ledgerIncome = ledger.filter((l) => l.type === 'INCOME').reduce((acc, l) => acc + Number(l.amount || 0), 0);
   const ledgerExpense = ledger.filter((l) => l.type === 'EXPENSE').reduce((acc, l) => acc + Number(l.amount || 0), 0);
 
-  // Match students against query
-  const studentMatchesRaw = students
-    .map((s) => {
-      const idStripped = stripProgramPrefixFromId(s.id);
-      const blob = `${s.name} ${s.nameEn || ''} ${s.id} ${idStripped} ${s.uid} ${s.program} ${s.phone || ''} ${s.email || ''} ${s.admissionYear || ''} ${s.graduationStatus || ''} ${s.studyMode || ''}`;
-      let score = scoreTextMatch(blob, queryNormAm, queryNormEn, tokens);
-      if (query.toLowerCase().includes(s.id.toLowerCase()) || query.toLowerCase().includes(idStripped.toLowerCase())) {
-        score += 20;
-      }
-      return { student: s, score };
-    })
-    .filter((m) => m.score > 0)
-    .sort((a, b) => b.score - a.score)
-    .slice(0, 16);
+  // Match students against query (skip if query has no entity-specific tokens)
+  const studentMatchesRaw =
+    tokens.length === 0
+      ? []
+      : students
+          .map((s) => {
+            const idStripped = stripProgramPrefixFromId(s.id);
+            const blob = `${s.name} ${s.nameEn || ''} ${s.id} ${idStripped} ${s.uid} ${s.program} ${s.phone || ''} ${s.email || ''} ${s.admissionYear || ''} ${s.graduationStatus || ''} ${s.studyMode || ''}`;
+            let score = scoreTextMatch(blob, queryNormAm, queryNormEn, tokens);
+            if (query.toLowerCase().includes(s.id.toLowerCase()) || query.toLowerCase().includes(idStripped.toLowerCase())) {
+              score += 20;
+            }
+            return { student: s, score };
+          })
+          .filter((m) => m.score >= 4)
+          .sort((a, b) => b.score - a.score)
+          .slice(0, 16);
 
   // Match courses against query
-  const courseMatchesRaw = courses
-    .map((c) => {
-      const blob = `${c.name} ${c.code || ''} ${c.id} ${c.teacher} ${c.program} ${c.schedule || ''} ${c.academicYear || ''} ${c.semester || ''}`;
-      const score = scoreTextMatch(blob, queryNormAm, queryNormEn, tokens);
-      return { course: c, score };
-    })
-    .filter((m) => m.score > 0)
-    .sort((a, b) => b.score - a.score)
-    .slice(0, 14);
+  const courseMatchesRaw =
+    tokens.length === 0
+      ? []
+      : courses
+          .map((c) => {
+            const blob = `${c.name} ${c.code || ''} ${c.id} ${c.teacher} ${c.program} ${c.schedule || ''} ${c.academicYear || ''} ${c.semester || ''}`;
+            const score = scoreTextMatch(blob, queryNormAm, queryNormEn, tokens);
+            return { course: c, score };
+          })
+          .filter((m) => m.score >= 4)
+          .sort((a, b) => b.score - a.score)
+          .slice(0, 14);
 
   // Match teachers against query
-  const teacherMatchesRaw = teachers
-    .map((teacherName) => {
-      const prof = teacherProfiles.find((p) => p.teacherName === teacherName);
-      const assigned = courses.filter((c) => c.teacher === teacherName);
-      const blob = `${teacherName} ${prof?.qualification || ''} ${prof?.fieldOfStudy || ''} ${prof?.graduatedSchool || ''} ${prof?.email || ''} ${assigned.map((c) => c.name).join(' ')}`;
-      const score = scoreTextMatch(blob, queryNormAm, queryNormEn, tokens);
-      return {
-        teacherName,
-        prof,
-        assignedCount: assigned.length,
-        assignedCourses: assigned,
-        score
-      };
-    })
-    .filter((m) => m.score > 0)
-    .sort((a, b) => b.score - a.score)
-    .slice(0, 10);
+  const teacherMatchesRaw =
+    tokens.length === 0
+      ? []
+      : teachers
+          .map((teacherName) => {
+            const prof = teacherProfiles.find((p) => p.teacherName === teacherName);
+            const assigned = courses.filter((c) => c.teacher === teacherName);
+            const blob = `${teacherName} ${prof?.qualification || ''} ${prof?.fieldOfStudy || ''} ${prof?.graduatedSchool || ''} ${prof?.email || ''} ${assigned.map((c) => c.name).join(' ')}`;
+            const score = scoreTextMatch(blob, queryNormAm, queryNormEn, tokens);
+            return {
+              teacherName,
+              prof,
+              assignedCount: assigned.length,
+              assignedCourses: assigned,
+              score
+            };
+          })
+          .filter((m) => m.score >= 4)
+          .sort((a, b) => b.score - a.score)
+          .slice(0, 10);
 
   const lines: string[] = [];
   lines.push(`=== BIRBIR CITY KALE HEYWET CHURCH BIBLE TRAINING SCHOOL — LIVE SYSTEM CONTEXT ===`);
@@ -733,15 +753,36 @@ export async function runPortalAiSearch(request: PortalAiSearchRequest): Promise
   ];
 
   try {
-    const response = await ai.models.generateContent({
-      model: AI_SEARCH_MODEL,
-      contents,
-      config: {
-        systemInstruction,
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-        ...(includeWebGrounding ? { tools: [{ googleSearch: {} }] } : {})
+    let usedGrounding = includeWebGrounding;
+    let response;
+    try {
+      response = await ai.models.generateContent({
+        model: AI_SEARCH_MODEL,
+        contents,
+        config: {
+          systemInstruction,
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          ...(includeWebGrounding ? { tools: [{ googleSearch: {} }] } : {})
+        }
+      });
+    } catch (firstErr: unknown) {
+      const firstMsg = firstErr instanceof Error ? firstErr.message : String(firstErr || '');
+      const isQuotaOrGroundingIssue =
+        includeWebGrounding &&
+        (/429|RESOURCE_EXHAUSTED|quota|googleSearch|grounding|tool/i.test(firstMsg));
+      if (!isQuotaOrGroundingIssue) {
+        throw firstErr;
       }
-    });
+      usedGrounding = false;
+      response = await ai.models.generateContent({
+        model: AI_SEARCH_MODEL,
+        contents,
+        config: {
+          systemInstruction,
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW }
+        }
+      });
+    }
 
     const answer = String(response.text || '').trim();
     const rawChunks = response.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
@@ -770,18 +811,43 @@ export async function runPortalAiSearch(request: PortalAiSearchRequest): Promise
       statusCode: 200,
       model: AI_SEARCH_MODEL,
       answer,
-      webGroundingUsed: includeWebGrounding && sources.length > 0,
+      webGroundingUsed: usedGrounding && sources.length > 0,
       sources,
       matchedRecords: built.matchedRecords,
       contextSummary: built.summary
     };
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : 'Gemini AI search request failed.';
+    const rawMsg = err instanceof Error ? err.message : 'Gemini AI search request failed.';
+    let cleanError = rawMsg;
+    let statusCode = 502;
+    try {
+      const parsed = JSON.parse(rawMsg) as { error?: { code?: number; message?: string; status?: string } };
+      if (parsed?.error?.message) {
+        cleanError = parsed.error.message;
+        if (parsed.error.code === 429 || parsed.error.status === 'RESOURCE_EXHAUSTED') {
+          statusCode = 429;
+          cleanError =
+            lang === 'am'
+              ? 'የAI የአጠቃቀም ገደብ (Quota/Rate limit) ለጊዜው ተሞልቷል። እባክዎ ትንሽ ቆይተው እንደገና ይሞክሩ።'
+              : `AI rate/quota limit reached: ${parsed.error.message}`;
+        } else if (parsed.error.code === 401 || parsed.error.code === 403) {
+          statusCode = parsed.error.code;
+        }
+      }
+    } catch {
+      if (/429|RESOURCE_EXHAUSTED/i.test(rawMsg)) {
+        statusCode = 429;
+        cleanError =
+          lang === 'am'
+            ? 'የAI የአጠቃቀም ገደብ (Quota/Rate limit) ለጊዜው ተሞልቷል። እባክዎ ትንሽ ቆይተው እንደገና ይሞክሩ።'
+            : 'AI rate or quota limit reached. Please wait a moment and try again.';
+      }
+    }
     return {
       ok: false,
-      statusCode: 502,
+      statusCode,
       model: AI_SEARCH_MODEL,
-      error: msg
+      error: cleanError
     };
   }
 }

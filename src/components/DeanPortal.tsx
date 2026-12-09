@@ -31,9 +31,10 @@ import {
   Wallet,
   Megaphone,
   Sparkles,
-  IdCard
+  IdCard,
+  Library
 } from 'lucide-react';
-import { Course, FinancialLedgerEntry, GradeBreakdown, OfficialSignaturesConfig, ProgramType, SchoolAnnouncement, SemesterReleaseConfig, Student, StudentFeePayment, TeacherProfile } from '../types.ts';
+import { Course, FinancialLedgerEntry, GradeBreakdown, LibraryBook, LibraryLoan, OfficialSignaturesConfig, ProgramType, SchoolAnnouncement, SemesterReleaseConfig, Student, StudentFeePayment, TeacherProfile } from '../types.ts';
 import { FirebaseConnectionReport } from '../services/firebaseSync.ts';
 import { sortStudentsByAmharicName } from '../utils/amharicSort.ts';
 import { calculateGradeDetails, calculateStudentGPA, getCourseAssessmentConfig, getCourseAssessmentItems, getCriterionScore, getEffectiveGradeValues, getGradeKey, isStudentEnrolledInCourse, rankStudentsByPerformance, RankedStudentEntry, resolveGradeBreakdown } from '../utils/gradeCalculations.ts';
@@ -55,6 +56,7 @@ import { FinanceManager } from './FinanceManager.tsx';
 import { StudentAnnouncementsManager } from './StudentAnnouncementsManager.tsx';
 import { SelectiveStudentsManager } from './SelectiveStudentsManager.tsx';
 import { PortalAiSearchPanel } from './PortalAiSearchPanel.tsx';
+import { LibraryManager } from './LibraryManager.tsx';
 import { SchoolEmailRecipient } from '../utils/clientContext.ts';
 import { syncGradesToFirestore } from '../services/firebaseSync.ts';
 import {
@@ -129,6 +131,14 @@ interface DeanPortalProps {
   onSaveAnnouncement?: (ann: SchoolAnnouncement) => Promise<void> | void;
   onDeleteAnnouncement?: (id: string) => Promise<void> | void;
   deanDisplayName?: string;
+  libraryBooks?: LibraryBook[];
+  libraryLoans?: LibraryLoan[];
+  onSaveLibraryBook?: (book: LibraryBook) => Promise<void> | void;
+  onBatchImportLibraryBooks?: (books: LibraryBook[]) => Promise<void> | void;
+  onDeleteLibraryBook?: (bookId: string) => Promise<void> | void;
+  onIssueLibraryLoan?: (loan: LibraryLoan, updatedBook: LibraryBook) => Promise<void> | void;
+  onReturnLibraryLoan?: (loan: LibraryLoan, updatedBook?: LibraryBook) => Promise<void> | void;
+  onDeleteLibraryLoan?: (loanId: string) => Promise<void> | void;
 }
 
 export const DeanPortal: React.FC<DeanPortalProps> = ({
@@ -187,10 +197,18 @@ export const DeanPortal: React.FC<DeanPortalProps> = ({
   announcements = [],
   onSaveAnnouncement,
   onDeleteAnnouncement,
-  deanDisplayName = 'Academic Dean'
+  deanDisplayName = 'Academic Dean',
+  libraryBooks = [],
+  libraryLoans = [],
+  onSaveLibraryBook,
+  onBatchImportLibraryBooks,
+  onDeleteLibraryBook,
+  onIssueLibraryLoan,
+  onReturnLibraryLoan,
+  onDeleteLibraryLoan
 }) => {
   const { lang, t } = useLanguage();
-  const [activeTab, setActiveTab] = useState<'ai_search' | 'courses' | 'supervision' | 'transcripts' | 'selective_dropouts' | 'teachers' | 'teacher_profiles' | 'finance' | 'announcements' | 'graduation' | 'official_signatures'>('courses');
+  const [activeTab, setActiveTab] = useState<'ai_search' | 'courses' | 'supervision' | 'transcripts' | 'selective_dropouts' | 'teachers' | 'teacher_profiles' | 'finance' | 'announcements' | 'library' | 'graduation' | 'official_signatures'>('courses');
   const [emailModalRecipients, setEmailModalRecipients] = useState<SchoolEmailRecipient[] | null>(null);
   const [courseProgramFilter, setCourseProgramFilter] = useState<'ALL' | ProgramType>('ALL');
   const [newYearInput, setNewYearInput] = useState('');
@@ -1038,6 +1056,18 @@ export const DeanPortal: React.FC<DeanPortalProps> = ({
         >
           <GraduationCap className="w-4 h-4 text-amber-500 shrink-0" />
           <span>{t('የተማራቂዎች ማህደር', 'Graduation & Alumni')}</span>
+        </button>
+
+        <button
+          onClick={() => setActiveTab('library')}
+          className={`py-2.5 px-3.5 sm:px-4 text-xs font-bold rounded-t-xl transition-all border-b-2 flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0 min-h-[44px] ${
+            activeTab === 'library'
+              ? 'border-amber-600 text-amber-900 bg-white shadow-xs'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
+          }`}
+        >
+          <Library className="w-4 h-4 text-amber-700 shrink-0" />
+          <span>{t('ላይብረሪ', 'Library')} ({libraryBooks.length})</span>
         </button>
 
         <button
@@ -1903,6 +1933,25 @@ export const DeanPortal: React.FC<DeanPortalProps> = ({
               setActiveTab('transcripts');
             }
           }}
+        />
+      )}
+
+      {/* TAB: Bible School Library Catalog & Circulation */}
+      {activeTab === 'library' && (
+        <LibraryManager
+          books={libraryBooks}
+          loans={libraryLoans}
+          students={students}
+          teachers={teachers}
+          canManageLibrary={true}
+          currentUserName={deanDisplayName}
+          onSaveBook={onSaveLibraryBook || (() => {})}
+          onBatchImportBooks={onBatchImportLibraryBooks || (() => {})}
+          onDeleteBook={onDeleteLibraryBook || (() => {})}
+          onIssueLoan={onIssueLibraryLoan || (() => {})}
+          onReturnLoan={onReturnLibraryLoan || (() => {})}
+          onDeleteLoan={onDeleteLibraryLoan || (() => {})}
+          showNotify={showNotify}
         />
       )}
 

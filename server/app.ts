@@ -1431,4 +1431,12 @@ app.post('/api/ai/search', async (req: Request, res: Response) => {
   }
 });
 
+// Ensure unmatched /api/* endpoints always return JSON rather than falling through to SPA HTML
+app.use('/api', (req: Request, res: Response) => {
+  res.status(404).json({
+    ok: false,
+    error: `API endpoint not found: ${req.method} ${req.originalUrl}`
+  });
+});
+
 export default app;

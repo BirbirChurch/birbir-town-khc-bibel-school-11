@@ -1,22 +1,15 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { X, Printer, ShieldCheck, Download, Loader2, Lock } from 'lucide-react';
+import { X, Printer, Download, Loader2, Lock } from 'lucide-react';
 import { Course, GradeBreakdown, OfficialSignaturesConfig, Student } from '../types.ts';
-import { getCourseAssessmentItems, getEffectiveGradeValues, resolveGradeBreakdown, is2018CandidateStudent, is2018DiplomaEntrant, isStudentEnrolledInCourse, normalizeCourseAliasId } from '../utils/gradeCalculations.ts';
-import { OFFICIAL_GRADING_SCALE } from '../data/initialData.ts';
-import { CHURCH_LOGO } from '../assets/logo.ts';
 import { downloadElementAsPdf, printElementDirectly } from '../utils/pdfExport.ts';
-import { loadHistorical2018Courses, getCurriculumForStudent, DIPLOMA_CURRICULUM, getDeletedCourseIdsSet } from '../data/curriculumCourses.ts';
+import { buildStudentTranscriptData } from '../utils/transcriptBuilder.ts';
 import {
-  useLanguage,
-  formatProgram,
-  formatGender,
-  formatSemester,
-  formatYearLevel,
-  formatCalendarYear,
-  formatCourseTitle,
-  formatSchedule,
-  formatStudentName
-} from '../utils/i18n.tsx';
+  OfficialTranscriptDocument,
+  type TranscriptDocumentLanguage,
+  type TranscriptOrientation,
+  type TranscriptScaleLevel
+} from './OfficialTranscriptDocument.tsx';
+import { useLanguage, formatCalendarYear, formatSemester } from '../utils/i18n.tsx';
 
 interface TranscriptModalProps {
   student: Student;
@@ -48,287 +41,97 @@ export const TranscriptModal: React.FC<TranscriptModalProps> = ({
   initialSemester
 }) => {
   const { lang, t } = useLanguage();
-  const isCandidate = is2018CandidateStudent(student);
-  const isDip2018Entrant = is2018DiplomaEntrant(student);
-  const is2019Entrant =
-    student.admissionYear === '2019' ||
-    (!isDip2018Entrant && !isCandidate && student.currentStudyYear === 1 && !student.priorDiploma && student.degreeTrack !== '2_YEAR');
 
-  interface TermOption {
-    year: string;
-    sem: string;
-    label: string;
-    badge?: string;
-  }
+  const builtTranscript = useMemo(
+    () =>
+      buildStudentTranscriptData({
+        student,
+        allCourses: courses,
+        grades,
+        currentYear,
+        currentSemester
+      }),
+    [student, courses, grades, currentYear, currentSemester]
+  );
 
-  const availableTerms: TermOption[] = useMemo(() => {
-    if (student.studyMode === 'SELECTIVE') {
-      const deletedSet = getDeletedCourseIdsSet();
-      const map = new Map<string, Course>();
-      courses.forEach((c) => {
-        if (!deletedSet.has(c.id)) map.set(normalizeCourseAliasId(c.id), c);
-      });
-      loadHistorical2018Courses().forEach((c) => {
-        if (!deletedSet.has(c.id)) {
-          const alias = normalizeCourseAliasId(c.id);
-          if (!map.has(alias)) map.set(alias, c);
-        }
-      });
-
-      const termMap = new Map<string, TermOption>();
-      Array.from(map.values()).forEach((c) => {
-        if (!isStudentEnrolledInCourse(student, c, true)) return;
-        const cYear = c.academicYear || (c.schedule && c.schedule.includes('2018') ? '2018' : '2019');
-        const cSem = c.semester || (c.schedule && c.schedule.includes('2ኛ') ? '2' : '1');
-        const key = `${cYear}_${cSem}`;
-        if (!termMap.has(key)) {
-          termMap.set(key, {
-            year: cYear,
-            sem: cSem,
-            label: `${formatCalendarYear(cYear, lang)} ${formatSemester(cSem, lang)}`,
-            badge: t('መርጦ', 'Selective')
-          });
-        }
-      });
-
-      const sorted = Array.from(termMap.values()).sort((a, b) =>
-        `${a.year}_${a.sem}`.localeCompare(`${b.year}_${b.sem}`)
-      );
-      if (sorted.length === 0) {
-        sorted.push({
-          year: '2019',
-          sem: '1',
-          label: t('2019 ዓ.ም 1ኛ ሴሚስተር', '2019 E.C. 1st Semester'),
-          badge: t('መርጦ', 'Selective')
-        });
-      }
-      return sorted;
-    }
-
-    const terms: TermOption[] = [];
-    if (isDip2018Entrant) {
-      terms.push(
-        { year: '2018', sem: '1', label: t('2018 ዓ.ም 1ኛ ሴሚስተር', '2018 E.C. 1st Semester'), badge: t('1ኛ ዓመት', 'Year 1') },
-        { year: '2018', sem: '2', label: t('2018 ዓ.ም 2ኛ ሴሚስተር', '2018 E.C. 2nd Semester'), badge: t('2ኛ ሴሚስተር', 'Sem 2') },
-        { year: '2019', sem: '1', label: t('2019 ዓ.ም 1ኛ ሴሚስተር', '2019 E.C. 1st Semester'), badge: t('2ኛ ዓመት', 'Year 2') },
-        { year: '2019', sem: '2', label: t('2019 ዓ.ም 2ኛ ሴሚስተር', '2019 E.C. 2nd Semester'), badge: t('የምረቃ', 'Graduating') }
-      );
-    } else if (student.program === 'Degree' && (student.degreeTrack === '2_YEAR' || student.priorDiploma)) {
-      terms.push(
-        { year: '2018', sem: '1', label: t('2018 ዓ.ም 1ኛ ሴሚስተር (ቅድመ-ዲፕሎማ)', '2018 E.C. 1st Semester (Prior Diploma)'), badge: t('ዲፕሎማ', 'Diploma') },
-        { year: '2019', sem: '1', label: t('2019 ዓ.ም 1ኛ ሴሚስተር', '2019 E.C. 1st Semester'), badge: t('ድግሪ', 'Degree') },
-        { year: '2019', sem: '2', label: t('2019 ዓ.ም 2ኛ ሴሚስተር', '2019 E.C. 2nd Semester'), badge: t('ድግሪ', 'Degree') }
-      );
-    } else {
-      terms.push(
-        { year: '2019', sem: '1', label: t('2019 ዓ.ም 1ኛ ሴሚስተር', '2019 E.C. 1st Semester') },
-        { year: '2019', sem: '2', label: t('2019 ዓ.ም 2ኛ ሴሚስተር', '2019 E.C. 2nd Semester') }
-      );
-    }
-
-    courses.forEach((c) => {
-      if (c.program !== student.program) return;
-      const cYear = c.academicYear || (c.schedule && c.schedule.includes('2018') ? '2018' : '2019');
-      const cSem = c.semester || (c.schedule && c.schedule.includes('2ኛ') ? '2' : '1');
-      if (is2019Entrant && cYear === '2018') return;
-      if (!terms.some((term) => term.year === cYear && term.sem === cSem)) {
-        terms.push({
-          year: cYear,
-          sem: cSem,
-          label: `${formatCalendarYear(cYear, lang)} ${formatSemester(cSem, lang)}`
-        });
-      }
-    });
-
-    return terms;
-  }, [student, courses, isDip2018Entrant, is2019Entrant, lang]);
-
-  const resolveDefaultTerm = () => {
+  // Default to ALL semesters (exact official 2-column transcript format), unless an explicit term was requested
+  const [selectedTermKey, setSelectedTermKey] = useState<string>(() => {
     if (initialYear && initialSemester) {
-      const exact = availableTerms.find((t) => t.year === initialYear && t.sem === initialSemester);
-      if (exact) return { year: exact.year, sem: exact.sem };
-    }
-    if (initialYear) {
-      const byYear = availableTerms.find((t) => t.year === initialYear);
-      if (byYear) return { year: byYear.year, sem: byYear.sem };
-    }
-    if (isDip2018Entrant) {
-      return { year: '2018', sem: '2' };
-    }
-    return { year: '2019', sem: currentSemester || '1' };
-  };
-
-  // Dynamic state for Academic Year and Semester so 2018 2nd Semester can be chosen and viewed
-  const [selectedYear, setSelectedYear] = useState<string>(() => resolveDefaultTerm().year);
-  const [selectedSemester, setSelectedSemester] = useState<string>(() => resolveDefaultTerm().sem);
-
-  useEffect(() => {
-    const def = resolveDefaultTerm();
-    setSelectedYear(def.year);
-    setSelectedSemester(def.sem);
-  }, [student.uid, initialYear, initialSemester, isDip2018Entrant, currentSemester]);
-
-  const studentCourses = useMemo(() => {
-    const deletedSet = getDeletedCourseIdsSet();
-    const getCourseYear = (c: Course) =>
-      c.academicYear || (c.schedule && c.schedule.includes('2018') ? '2018' : '2019');
-    const getCourseSem = (c: Course) =>
-      c.semester || (c.schedule && c.schedule.includes('2ኛ') ? '2' : '1');
-
-    if (student.studyMode === 'SELECTIVE') {
-      const map = new Map<string, Course>();
-      courses.forEach((c) => {
-        if (deletedSet.has(c.id)) return;
-        const alias = normalizeCourseAliasId(c.id);
-        if (!map.has(alias)) map.set(alias, c);
-      });
-      loadHistorical2018Courses().forEach((c) => {
-        if (deletedSet.has(c.id)) return;
-        const alias = normalizeCourseAliasId(c.id);
-        if (!map.has(alias)) map.set(alias, c);
-      });
-      return Array.from(map.values()).filter((c) => {
-        if (!isStudentEnrolledInCourse(student, c, true)) return false;
-        if (getCourseYear(c) !== selectedYear) return false;
-        if (selectedSemester && getCourseSem(c) !== selectedSemester) return false;
-        return true;
-      });
-    }
-
-    if (is2019Entrant && selectedYear === '2018') {
-      // 2019 entrants (Diploma & Degree) have NO 2018 courses!
-      return [];
-    }
-    const is2018IdOrCourse = (c: Course) =>
-      getCourseYear(c) === '2018' ||
-      c.id.includes('2018') ||
-      c.id.startsWith('dip_sem1') ||
-      c.id.startsWith('dip_sem2') ||
-      c.id.startsWith('dip_2018_sem') ||
-      c.id.startsWith('deg_p');
-
-    if (selectedYear === '2018') {
-      if (student.program === 'Diploma' && !isDip2018Entrant) {
-        return [];
+      const target = `${initialYear}_${initialSemester}`;
+      if (builtTranscript.semesters.some((s) => s.key === target)) {
+        return target;
       }
-
-      const mapByAlias = new Map<string, Course>();
-      const seenNames = new Set<string>();
-      const addCourseIfNew = (course: Course) => {
-        if (deletedSet.has(course.id)) return;
-        const aliasKey = normalizeCourseAliasId(course.id);
-        const nameKey = course.name.trim();
-        if (mapByAlias.has(aliasKey) || seenNames.has(nameKey)) return;
-        mapByAlias.set(aliasKey, course);
-        seenNames.add(nameKey);
-      };
-
-      // 1. Live system courses (preserves assessmentConfig, credits, teacher edits)
-      courses
-        .filter((c) => {
-          if (deletedSet.has(c.id)) return false;
-          if (c.program !== student.program) return false;
-          if (!is2018IdOrCourse(c)) return false;
-          return getCourseSem(c) === selectedSemester;
-        })
-        .forEach(addCourseIfNew);
-
-      // 2. Historical 2018 courses (saved edits for 2018 Diploma)
-      if (student.program === 'Diploma') {
-        loadHistorical2018Courses()
-          .filter((c) => {
-            if (deletedSet.has(c.id)) return false;
-            if (c.program && c.program !== 'Diploma') return false;
-            return getCourseSem(c) === selectedSemester;
-          })
-          .forEach(addCourseIfNew);
-      }
-
-      // 3. Curriculum defaults as fallback for any courses not yet customized
-      const fallbackCurriculum =
-        student.program === 'Diploma' ? DIPLOMA_CURRICULUM : getCurriculumForStudent(student);
-      const semIdx = selectedSemester === '2' ? 1 : 0;
-      const semCourses = fallbackCurriculum[semIdx]?.courses || [];
-      semCourses.forEach((c) => {
-        if (deletedSet.has(c.id)) return;
-        addCourseIfNew({
-          id: c.id,
-          code: c.code,
-          name: c.name,
-          credits: c.credits,
-          teacher: c.teacher,
-          program: student.program,
-          academicYear: '2018',
-          semester: selectedSemester,
-          schedule: `2018 ዓ.ም — ${selectedSemester}ኛ ሴሚስተር`
-        });
-      });
-
-      return Array.from(mapByAlias.values());
     }
-
-    // 2019+ Courses for Diploma & Degree
-    const seenIds = new Set<string>();
-    return courses.filter((c) => {
-      if (deletedSet.has(c.id)) return false;
-      if (c.program !== student.program) return false;
-      if (is2018IdOrCourse(c)) return false;
-      if (getCourseYear(c) !== selectedYear) return false;
-      if (selectedSemester && getCourseSem(c) !== selectedSemester) return false;
-      const aliasKey = normalizeCourseAliasId(c.id);
-      if (seenIds.has(aliasKey)) return false;
-      seenIds.add(aliasKey);
-      return true;
-    });
-  }, [courses, student, isCandidate, isDip2018Entrant, is2019Entrant, selectedYear, selectedSemester]);
-
-  let totalCredits = 0;
-  let gradedCredits = 0;
-  let totalGradePoints = 0;
-  let gradedCoursesCount = 0;
-
-  const courseRows = studentCourses.map((c, idx) => {
-    const g = resolveGradeBreakdown(grades, student.uid, c.id, selectedYear, selectedSemester, student.id);
-    const eff = getEffectiveGradeValues(g, getCourseAssessmentItems(c));
-    const isGraded = eff.hasAny;
-
-    totalCredits += c.credits;
-
-    if (isGraded) {
-      gradedCoursesCount++;
-      gradedCredits += c.credits;
-      totalGradePoints += eff.points * c.credits;
-      return {
-        index: idx + 1,
-        course: c,
-        total: eff.total.toString(),
-        letter: eff.letter,
-        points: eff.points.toFixed(2),
-        desc: eff.desc
-      };
-    }
-
-    return {
-      index: idx + 1,
-      course: c,
-      total: '—',
-      letter: '—',
-      points: '—',
-      desc: 'ውጤት አልገባም'
-    };
+    return 'ALL';
   });
 
-  const gpa = gradedCredits > 0 ? (totalGradePoints / gradedCredits).toFixed(2) : '0.00';
+  useEffect(() => {
+    if (initialYear && initialSemester) {
+      const target = `${initialYear}_${initialSemester}`;
+      if (builtTranscript.semesters.some((s) => s.key === target)) {
+        setSelectedTermKey(target);
+        return;
+      }
+    }
+    setSelectedTermKey('ALL');
+  }, [student.uid, initialYear, initialSemester]);
+
+  const displayedSemesters = useMemo(() => {
+    if (selectedTermKey === 'ALL') {
+      return builtTranscript.semesters;
+    }
+    const found = builtTranscript.semesters.filter((s) => s.key === selectedTermKey);
+    return found.length > 0 ? found : builtTranscript.semesters;
+  }, [builtTranscript.semesters, selectedTermKey]);
 
   const [isExportingPdf, setIsExportingPdf] = useState(false);
   const [isBwMode, setIsBwMode] = useState(false);
+  const [docLang, setDocLang] = useState<TranscriptDocumentLanguage>('BOTH');
+  const [orientation, setOrientation] = useState<TranscriptOrientation>('portrait');
+  const [textSizeLevel, setTextSizeLevel] = useState<TranscriptScaleLevel>(2);
+  const [logoSizeLevel, setLogoSizeLevel] = useState<TranscriptScaleLevel>(3);
+  const [stampSizeLevel, setStampSizeLevel] = useState<TranscriptScaleLevel>(3);
+  const [showStamp, setShowStamp] = useState<boolean>(true);
+  const [graduationDate, setGraduationDate] = useState<string>(() => student.graduationDate || '');
+
+  useEffect(() => {
+    setGraduationDate(student.graduationDate || '');
+  }, [student.uid, student.graduationDate]);
+
+  const handleChangeOrientation = (next: TranscriptOrientation) => {
+    setOrientation(next);
+    if (next === 'landscape') {
+      setTextSizeLevel((p) => (p < 3 ? 3 : p));
+      setStampSizeLevel((p) => (p < 4 ? 4 : p));
+      setLogoSizeLevel((p) => (p < 3 ? 3 : p));
+    } else {
+      setTextSizeLevel((p) => (p === 3 ? 2 : p));
+      setStampSizeLevel((p) => (p === 4 ? 3 : p));
+    }
+  };
+
+  const stepLevel = (
+    setter: React.Dispatch<React.SetStateAction<TranscriptScaleLevel>>,
+    delta: -1 | 1
+  ) => {
+    setter((prev) => {
+      const next = prev + delta;
+      if (next < 1) return 1;
+      if (next > 5) return 5;
+      return next as TranscriptScaleLevel;
+    });
+  };
 
   const handleDownloadPdf = async () => {
     if (!allowPdfPrint) return;
     setIsExportingPdf(true);
     try {
-      const filename = `Transcript_${student.id || student.name}_${selectedYear}_Sem${selectedSemester}.pdf`;
-      await downloadElementAsPdf('printable-transcript-content', filename);
+      const termTag = selectedTermKey === 'ALL' ? 'Full_Transcript' : selectedTermKey;
+      const filename = `Student_Transcript_${student.id || student.name}_${termTag}_${orientation}.pdf`;
+      await downloadElementAsPdf('printable-transcript-content', filename, {
+        orientation,
+        fitToSinglePage: true
+      });
     } finally {
       setIsExportingPdf(false);
     }
@@ -336,46 +139,106 @@ export const TranscriptModal: React.FC<TranscriptModalProps> = ({
 
   const handlePrint = () => {
     if (!allowPdfPrint) return;
-    printElementDirectly('printable-transcript-content');
+    printElementDirectly('printable-transcript-content', {
+      orientation,
+      fitToSinglePage: true
+    });
   };
+
+  const documentSubtitleAm =
+    selectedTermKey === 'ALL'
+      ? 'የተማሪ ትራንስክሪፕት (የተማሪ ቅጂ)'
+      : `የ${formatCalendarYear(selectedTermKey.split('_')[0], 'am')} ${formatSemester(selectedTermKey.split('_')[1], 'am')} ትራንስክሪፕት`;
+  const documentSubtitleEn =
+    selectedTermKey === 'ALL'
+      ? 'STUDENT TRANSCRIPT (STUDENT COPY)'
+      : `STUDENT TRANSCRIPT (${selectedTermKey.split('_')[0]} E.C. ${formatSemester(selectedTermKey.split('_')[1], 'en').toUpperCase()})`;
 
   return (
     <div className="fixed inset-0 bg-slate-950/70 backdrop-blur-xs z-50 flex items-center justify-center p-1.5 sm:p-4 overflow-hidden">
-      <div className="bg-white rounded-2xl sm:rounded-3xl shadow-2xl max-w-4xl w-full max-h-[95vh] flex flex-col overflow-hidden border border-slate-300">
+      <div
+        className={`bg-white rounded-2xl sm:rounded-3xl shadow-2xl w-full max-h-[95vh] flex flex-col overflow-hidden border border-slate-300 ${
+          orientation === 'landscape' ? 'max-w-7xl' : 'max-w-5xl'
+        }`}
+      >
         {/* Modal Toolbar (hidden when printed) */}
         <div className="bg-slate-900 text-white px-3.5 py-3 sm:px-6 sm:py-4 flex flex-wrap justify-between items-center gap-2.5 sm:gap-3 no-print border-b border-slate-800 shrink-0">
           <div className="flex items-center gap-2 min-w-0">
             <Printer className="w-5 h-5 text-amber-400 shrink-0" />
-            <h3 className="font-bold text-xs sm:text-sm truncate">{t('የትራንስክሪፕት ቅድመ-እይታ (Transcript Preview)', 'Transcript Preview')}</h3>
-            {!allowPdfPrint && (
-              <span className="bg-rose-500/20 text-rose-300 border border-rose-500/40 text-[10px] px-2 py-0.5 rounded-full font-bold whitespace-nowrap shrink-0">
+            <h3 className="font-bold text-xs sm:text-sm truncate">
+              {t('የተማሪ ትራንስክሪፕት ቅድመ-እይታ (Student Transcript)', 'Student Transcript Preview')}
+            </h3>
+            {isStudentViewer && !allowPdfPrint && (
+              <span className="bg-rose-500/20 text-rose-300 border border-rose-500/40 text-[10px] px-2 py-0.5 rounded font-bold whitespace-nowrap shrink-0">
                 {t('ቅድመ-እይታ ብቻ', 'Preview Only')}
               </span>
             )}
           </div>
           <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap w-full sm:w-auto justify-end">
-            {/* Black & White Ink Saver Print Mode Toggle */}
+            {/* Page Orientation Selector: Portrait / Landscape (Single Page) */}
+            <div className="inline-flex rounded-xl border border-slate-700 bg-slate-800 p-0.5 shrink-0">
+              {([
+                { id: 'portrait', label: t('ቁም', 'Portrait') },
+                { id: 'landscape', label: t('ላንድስኬፕ', 'Landscape') }
+              ] as const).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => handleChangeOrientation(opt.id)}
+                  className={`px-2.5 py-1.5 text-[11px] font-bold rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
+                    orientation === opt.id
+                      ? 'bg-amber-400 text-slate-950 shadow-xs'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Document Language Selector: Both / Amharic Only / English Only */}
+            <div className="inline-flex rounded-xl border border-slate-700 bg-slate-800 p-0.5 shrink-0">
+              {([
+                { id: 'BOTH', label: t('አማ+EN', 'Am+En') },
+                { id: 'AM', label: 'አማርኛ' },
+                { id: 'EN', label: 'English' }
+              ] as const).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setDocLang(opt.id)}
+                  className={`px-2.5 py-1.5 text-[11px] font-bold rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
+                    docLang === opt.id
+                      ? 'bg-emerald-600 text-white shadow-xs'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+
             <button
               type="button"
               onClick={() => setIsBwMode(!isBwMode)}
-              className={`text-[11px] sm:text-xs px-2.5 sm:px-3 py-2 min-h-[38px] rounded-xl font-bold transition-all flex items-center gap-1.5 cursor-pointer border ${
+              className={`text-[11px] sm:text-xs px-2.5 sm:px-3 py-2 min-h-[38px] rounded-xl font-bold transition-all flex items-center gap-1.5 cursor-pointer border whitespace-nowrap shrink-0 ${
                 isBwMode
                   ? 'bg-amber-400 text-slate-950 border-amber-300 shadow-sm'
                   : 'bg-slate-800 text-slate-200 border-slate-700 hover:bg-slate-700'
               }`}
-              title={t('ለቢሮ ፕሪንተር የሚሆን የጥቁርና ነጭ (Ink-Saver) የፕሪንት አማራጭን ያብሩ/ያጥፉ', 'Toggle Black & White Ink-Saver Mode')}
+              title={t('ለቢሮ ፕሪንተር የሚሆን የጥቁርና ነጭ (Ink-Saver) አማራጭ', 'Toggle Black & White Ink-Saver Mode')}
             >
               <Printer className="w-4 h-4 shrink-0" />
-              <span>{isBwMode ? t('🖨️ ጥቁርና ነጭ (B&W)', '🖨️ B&W Mode') : t('🌈 በቀለም (Color)', '🌈 Color Mode')}</span>
+              <span>{isBwMode ? t('ጥቁርና ነጭ (B&W)', 'B&W Mode') : t('መደበኛ (Standard)', 'Standard Mode')}</span>
             </button>
 
             {!allowPdfPrint ? (
               <div
-                className="flex items-center gap-1.5 px-3 py-2 min-h-[38px] rounded-xl bg-rose-950/90 text-rose-300 border border-rose-700/80 text-[11px] sm:text-xs font-bold shadow-xs select-none"
-                title={t('ለተማሪዎች ማተምና ማውረድ አልተፈቀደም (በጽሕፈት ቤት ብቻ ይታተማል)', 'Printing and downloading are restricted to administration')}
+                className="flex items-center gap-1.5 px-3 py-2 min-h-[38px] rounded-xl bg-rose-950/90 text-rose-300 border border-rose-700/80 text-[11px] sm:text-xs font-bold shadow-xs select-none whitespace-nowrap shrink-0"
+                title={t('ለተማሪዎች ማተምና ማውረድ አልተፈቀደም (በጽሕፈት ቤት ብቻ ይታተማል)', 'Restricted to administration')}
               >
                 <Lock className="w-4 h-4 text-rose-400 shrink-0" />
-                <span>🔒 {t('ፒዲኤፍ ማተም ታግዷል', 'PDF Print Locked')}</span>
+                <span>{t('ፒዲኤፍ ማተም ታግዷል', 'PDF Print Locked')}</span>
               </div>
             ) : (
               <>
@@ -383,7 +246,7 @@ export const TranscriptModal: React.FC<TranscriptModalProps> = ({
                   type="button"
                   onClick={handleDownloadPdf}
                   disabled={isExportingPdf}
-                  className="bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] sm:text-xs px-3 sm:px-3.5 py-2 min-h-[38px] rounded-xl font-bold shadow-sm transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                  className="bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] sm:text-xs px-3 sm:px-3.5 py-2 min-h-[38px] rounded-xl font-bold shadow-sm transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-60 whitespace-nowrap shrink-0"
                   title={t('ትራንስክሪፕቱን በፒዲኤፍ (.pdf) ፋይል በቀጥታ አውርድ', 'Download transcript as PDF')}
                 >
                   {isExportingPdf ? (
@@ -396,7 +259,7 @@ export const TranscriptModal: React.FC<TranscriptModalProps> = ({
                 <button
                   type="button"
                   onClick={handlePrint}
-                  className="bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] sm:text-xs px-3 sm:px-3.5 py-2 min-h-[38px] rounded-xl font-bold shadow-sm transition-colors flex items-center gap-1.5 cursor-pointer"
+                  className="bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] sm:text-xs px-3 sm:px-3.5 py-2 min-h-[38px] rounded-xl font-bold shadow-sm transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <Printer className="w-4 h-4 shrink-0" />
                   <span>{t('አትም (Print)', 'Print')}</span>
@@ -415,63 +278,171 @@ export const TranscriptModal: React.FC<TranscriptModalProps> = ({
           </div>
         </div>
 
-        {/* Dynamic Semester Switcher Bar */}
+        {/* Full vs Single-Semester Switcher Bar */}
         <div className="bg-slate-800 text-slate-200 px-3.5 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2 border-b border-slate-700 text-xs no-print shrink-0">
           <div className="flex flex-col sm:flex-row sm:items-center gap-2 w-full md:w-auto min-w-0">
-            <span className="text-amber-400 font-bold text-[11px] sm:text-xs flex items-center gap-1 shrink-0">
-              <span>📅 {t('የትራንስክሪፕት ሴሚስተር ምረጥ፦', 'Select Semester:')}</span>
+            <span className="text-amber-400 font-bold text-[11px] sm:text-xs shrink-0">
+              {t('የትራንስክሪፕት እይታ ምረጥ፦', 'Transcript Scope:')}
             </span>
             <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 max-w-full">
-              {availableTerms.map((termOpt) => {
-                const isActive = selectedYear === termOpt.year && selectedSemester === termOpt.sem;
+              <button
+                type="button"
+                onClick={() => setSelectedTermKey('ALL')}
+                className={`px-3 py-1.5 min-h-[36px] rounded-xl font-bold text-xs transition-all cursor-pointer border whitespace-nowrap shrink-0 ${
+                  selectedTermKey === 'ALL'
+                    ? 'bg-amber-400 text-slate-950 border-amber-300 ring-2 ring-amber-300/40'
+                    : 'bg-slate-900/90 text-slate-300 border-slate-700 hover:bg-slate-700 hover:text-white'
+                }`}
+              >
+                {t(`ሁሉም ሴሚስተሮች (${builtTranscript.semesters.length})`, `All Semesters (${builtTranscript.semesters.length})`)}
+              </button>
+
+              {builtTranscript.semesters.map((term) => {
+                const isActive = selectedTermKey === term.key;
                 return (
                   <button
-                    key={`${termOpt.year}_${termOpt.sem}`}
+                    key={term.key}
                     type="button"
-                    onClick={() => {
-                      setSelectedYear(termOpt.year);
-                      setSelectedSemester(termOpt.sem);
-                    }}
-                    className={`px-3 py-1.5 min-h-[36px] rounded-xl font-bold text-xs transition-all cursor-pointer flex items-center gap-1.5 border shadow-xs whitespace-nowrap shrink-0 ${
+                    onClick={() => setSelectedTermKey(term.key)}
+                    className={`px-3 py-1.5 min-h-[36px] rounded-xl font-bold text-xs transition-all cursor-pointer border whitespace-nowrap shrink-0 ${
                       isActive
                         ? 'bg-amber-400 text-slate-950 border-amber-300 ring-2 ring-amber-300/40'
                         : 'bg-slate-900/90 text-slate-300 border-slate-700 hover:bg-slate-700 hover:text-white'
                     }`}
                   >
-                    <span>{termOpt.label}</span>
-                    {termOpt.badge && (
-                      <span
-                        className={`text-[9.5px] px-1.5 py-0.5 rounded font-black uppercase ${
-                          isActive
-                            ? 'bg-slate-950 text-amber-300'
-                            : termOpt.year === '2018' && termOpt.sem === '2'
-                            ? 'bg-emerald-600 text-white animate-pulse'
-                            : 'bg-slate-700 text-slate-300'
-                        }`}
-                      >
-                        {termOpt.badge}
-                      </span>
-                    )}
+                    {lang === 'en' ? term.headingEn : term.headingAm}
                   </button>
                 );
               })}
             </div>
           </div>
-          <span className="text-[11px] text-slate-400 font-semibold hidden md:inline shrink-0">
-            {t('የሚታየው፦', 'Showing:')} <strong>{formatCalendarYear(selectedYear, lang)} {formatSemester(selectedSemester, lang)}</strong>
-          </span>
+
+          <div className="flex flex-wrap items-center gap-2.5 ml-auto shrink-0">
+            {!isStudentViewer && (
+              <label className="flex items-center gap-1.5 text-[11px] font-bold text-slate-200">
+                <span className="whitespace-nowrap text-amber-300">
+                  {t('መመረቂያ ቀን፦', 'Grad. Date:')}
+                </span>
+                <input
+                  type="text"
+                  value={graduationDate}
+                  onChange={(e) => setGraduationDate(e.target.value)}
+                  placeholder={t('ምሳሌ፡ ሐምሌ 30/2018', 'e.g. July 27, 2026')}
+                  className="bg-white text-slate-950 text-xs font-semibold px-2.5 py-1 rounded-lg border border-slate-500 w-40 sm:w-44"
+                />
+              </label>
+            )}
+            <span className="text-[11px] text-slate-300 font-semibold hidden md:inline shrink-0 tabular-nums">
+              {t('አጠቃላይ CGPA፦', 'Overall CGPA:')}{' '}
+              <strong className="text-amber-300 font-mono">{builtTranscript.finalCgpa}</strong>
+              {' · '}
+              {t('ክሬዲት፦', 'Cr.hr:')}{' '}
+              <strong className="text-white font-mono">{builtTranscript.totalCredits}</strong>
+            </span>
+          </div>
         </div>
 
-        {/* Printable Transcript Document (A4 Optimized) */}
-        <div className="flex-1 p-2.5 sm:p-6 bg-slate-100/60 overflow-x-auto overflow-y-auto print:max-h-none print:overflow-visible print:p-0">
-          <div className="md:hidden text-[11px] font-bold text-slate-700 bg-amber-50 border border-amber-200 rounded-xl px-3 py-1.5 mb-2 text-center no-print">
-            ↔ {t('ሰነዱን ሙሉ ለማየት ወደ ጎን እና ወደ ታች ያንሸራትቱ', 'Scroll horizontally and vertically to view full document')}
+        {/* Text, Logo & Stamp Size Adjustment Bar */}
+        <div className="bg-slate-800/95 text-slate-200 px-3.5 sm:px-6 py-1.5 flex flex-wrap items-center gap-x-4 gap-y-1.5 border-b border-slate-700 text-[11px] no-print shrink-0">
+          <div className="flex items-center gap-1.5">
+            <span className="text-slate-300 font-bold">{t('የጽሑፍ መጠን፦', 'Text Size:')}</span>
+            <div className="inline-flex items-center rounded-lg border border-slate-600 bg-slate-900 overflow-hidden">
+              <button
+                type="button"
+                onClick={() => stepLevel(setTextSizeLevel, -1)}
+                disabled={textSizeLevel <= 1}
+                className="px-2 py-0.5 font-black text-white hover:bg-slate-700 disabled:opacity-40 cursor-pointer"
+              >
+                −
+              </button>
+              <span className="px-2 py-0.5 font-mono font-bold text-amber-300 tabular-nums">
+                {(['85%', '100%', '115%', '130%', '145%'] as const)[textSizeLevel - 1]}
+              </span>
+              <button
+                type="button"
+                onClick={() => stepLevel(setTextSizeLevel, 1)}
+                disabled={textSizeLevel >= 5}
+                className="px-2 py-0.5 font-black text-white hover:bg-slate-700 disabled:opacity-40 cursor-pointer"
+              >
+                +
+              </button>
+            </div>
           </div>
+
+          <div className="flex items-center gap-1.5">
+            <span className="text-slate-300 font-bold">{t('የሎጎ መጠን፦', 'Logo Size:')}</span>
+            <div className="inline-flex items-center rounded-lg border border-slate-600 bg-slate-900 overflow-hidden">
+              <button
+                type="button"
+                onClick={() => stepLevel(setLogoSizeLevel, -1)}
+                disabled={logoSizeLevel <= 1}
+                className="px-2 py-0.5 font-black text-white hover:bg-slate-700 disabled:opacity-40 cursor-pointer"
+              >
+                −
+              </button>
+              <span className="px-2 py-0.5 font-mono font-bold text-emerald-300 tabular-nums">
+                {([48, 64, 80, 96, 112] as const)[logoSizeLevel - 1]}px
+              </span>
+              <button
+                type="button"
+                onClick={() => stepLevel(setLogoSizeLevel, 1)}
+                disabled={logoSizeLevel >= 5}
+                className="px-2 py-0.5 font-black text-white hover:bg-slate-700 disabled:opacity-40 cursor-pointer"
+              >
+                +
+              </button>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <span className="text-slate-300 font-bold">{t('የማኅተም መጠን፦', 'Stamp Size:')}</span>
+            <div className="inline-flex items-center rounded-lg border border-slate-600 bg-slate-900 overflow-hidden">
+              <button
+                type="button"
+                onClick={() => stepLevel(setStampSizeLevel, -1)}
+                disabled={stampSizeLevel <= 1}
+                className="px-2 py-0.5 font-black text-white hover:bg-slate-700 disabled:opacity-40 cursor-pointer"
+              >
+                −
+              </button>
+              <span className="px-2 py-0.5 font-mono font-bold text-indigo-300 tabular-nums">
+                {([64, 80, 96, 112, 128] as const)[stampSizeLevel - 1]}px
+              </span>
+              <button
+                type="button"
+                onClick={() => stepLevel(setStampSizeLevel, 1)}
+                disabled={stampSizeLevel >= 5}
+                className="px-2 py-0.5 font-black text-white hover:bg-slate-700 disabled:opacity-40 cursor-pointer"
+              >
+                +
+              </button>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setShowStamp((p) => !p)}
+            className={`px-2.5 py-0.5 rounded-lg font-bold border transition-colors cursor-pointer ${
+              showStamp
+                ? 'bg-emerald-700/80 text-white border-emerald-500'
+                : 'bg-slate-900 text-slate-400 border-slate-600'
+            }`}
+          >
+            {showStamp ? t('የትምህርት ቤቱ ማኅተም: አለ', 'School Seal: ON') : t('የትምህርት ቤቱ ማኅተም: ጠፍቷል', 'School Seal: OFF')}
+          </button>
+        </div>
+
+        {/* Printable Bilingual Official Transcript Document */}
+        <div className="flex-1 p-2.5 sm:p-6 bg-slate-100/70 overflow-x-auto overflow-y-auto print:max-h-none print:overflow-visible print:p-0">
+          <div className="md:hidden text-[11px] font-bold text-slate-700 bg-amber-50 border border-amber-200 rounded-xl px-3 py-1.5 mb-2 text-center no-print">
+            {t('ሰነዱን ሙሉ ለማየት ወደ ጎን እና ወደ ታች ያንሸራትቱ', 'Scroll horizontally and vertically to view full document')}
+          </div>
+
           {!allowPdfPrint && (
             <div className="max-w-[210mm] mx-auto mb-3 p-3 bg-rose-50 border-2 border-rose-300 rounded-2xl text-xs text-rose-950 flex items-center gap-2.5 font-bold no-print shadow-xs">
               <Lock className="w-4 h-4 text-rose-600 flex-shrink-0" />
               <span>
-                🔒 {t(
+                {t(
                   'ይፋዊ ማሳሰቢያ፦ የትራንስክሪፕት ሰነዱን ማየት ተፈቅዶልዎታል፤ ነገር ግን በፒዲኤፍ ማተም ወይም ማውረድ አልተፈቀደም። ይፋዊ የታተመ ሰነድ ከጽሕፈት ቤት በዋና ማኅተም ታትሞ ይሰጣል።',
                   'Notice: You are permitted to view this transcript preview, but PDF printing/downloading is disabled. Official stamped copies are issued by the Registrar Office.'
                 )}
@@ -479,250 +450,26 @@ export const TranscriptModal: React.FC<TranscriptModalProps> = ({
             </div>
           )}
 
-          <div
-            className={`p-6 sm:p-8 text-slate-900 bg-white a4-portrait-document official-certificate-border shadow-md mx-auto ${
-              isBwMode ? 'bw-mode-active' : ''
-            }`}
+          <OfficialTranscriptDocument
             id="printable-transcript-content"
-          >
-            {/* Official Letterhead Header */}
-            <div className="text-center border-b-2 border-slate-900 pb-4 mb-5 relative">
-              <div className="flex justify-center mb-2.5">
-                <img
-                  src={churchLogo || CHURCH_LOGO}
-                  alt={t('የብርብር ከተማ ቃለ ሕይወት ቤተ ክርስቲያን', 'Birbir City Kale Heywet Church')}
-                  className={`h-20 sm:h-24 w-auto object-contain drop-shadow-xs ${
-                    isBwMode ? 'filter grayscale contrast-125' : ''
-                  }`}
-                />
-              </div>
-              <h1 className="text-xl sm:text-2xl font-black tracking-wide text-slate-900 font-serif-ethiopic leading-tight">
-                {t('የብርብር ከተማ ቃለ ሕይወት ቤተ ክርስቲያን', 'Birbir City Kale Heywet Church')}
-              </h1>
-              <h2 className="text-base sm:text-lg font-bold text-slate-800 mt-0.5">
-                {t('መጽሐፍ ቅዱስ ትምህርት ቤት', 'Bible Training School')}
-              </h2>
-              <p className="text-[11px] uppercase font-semibold text-slate-600 mt-0.5 tracking-wider">
-                Birbir City Kale Heywet Church Bible Training School
-              </p>
-              <div className="mt-2.5 inline-block bg-slate-900 text-white text-xs font-black px-4 py-1 rounded-md tracking-wide">
-                {t(
-                  `ይፋዊ የ${selectedYear} ዓ.ም ${selectedSemester}ኛ ሴሚስተር ትራንስክሪፕት (Official ${selectedYear} Semester ${selectedSemester} Transcript)`,
-                  `Official ${selectedYear} E.C. ${formatSemester(selectedSemester, 'en')} Academic Transcript`
-                )}
-              </div>
-              <p className="text-[10px] text-slate-700 font-bold mt-1">
-                🇪🇹 {t('የዘመን አቆጣጠር፦ እንደ ኢትዮጵያ ዘመን አቆጣጠር (ዓ.ም)', 'Calendar System: Ethiopian Calendar (E.C.)')}
-              </p>
-            </div>
-
-            {/* Student & Term Info Grid */}
-            <div className="grid grid-cols-2 gap-3 text-xs font-semibold mb-5 border-2 border-slate-300 p-3.5 rounded-xl bg-slate-50/70">
-              <div className="space-y-1.5">
-                <p>
-                  <span className="text-slate-500 font-normal">{t('የተማሪው ሙሉ ስም:', 'Student Full Name:')}</span>{' '}
-                  <span className="font-extrabold text-slate-950 text-sm">{formatStudentName(student, lang)}</span>
-                  {student.nameEn && (
-                    <span className="block text-[11px] font-semibold text-slate-600 mt-0.5">
-                      {lang === 'en' ? student.name : student.nameEn}
-                    </span>
-                  )}
-                </p>
-                <p>
-                  <span className="text-slate-500 font-normal">{t('የመለያ ኮድ (ID No):', 'Student ID No:')}</span>{' '}
-                  <span className="font-mono font-black text-slate-900 bg-white px-2 py-0.5 rounded border border-slate-300">{student.id}</span>
-                </p>
-                <p>
-                  <span className="text-slate-500 font-normal">{t('ጾታ (Gender):', 'Gender:')}</span>{' '}
-                  <span className="font-bold text-slate-900">{formatGender(student.gender, lang)}</span>
-                </p>
-              </div>
-
-            <div className="space-y-1.5 text-right sm:text-left">
-              <p>
-                <span className="text-slate-500 font-normal">{t('የትምህርት ፕሮግራም:', 'Program:')}</span>{' '}
-                <span className="font-bold text-slate-950">
-                  {student.program === 'Degree'
-                    ? t('የድግሪ ፕሮግራም (Degree)', 'Degree Program')
-                    : t('የዲፕሎማ ፕሮግራም (Diploma)', 'Diploma Program')}
-                </span>
-              </p>
-                <p>
-                  <span className="text-slate-500 font-normal">{t('ደረጃና መንገድ:', 'Level & Track:')}</span>{' '}
-                  <span className="font-bold text-slate-900">
-                    {student.studyMode === 'SELECTIVE'
-                      ? t('🎯 ኮርስ መርጦ የሚወስድ (Selective Course Mode)', '🎯 Selective Course Student')
-                      : `${formatYearLevel(student.currentStudyYear || 1, lang)} — ${
-                          student.program === 'Diploma'
-                            ? t('2 ዓመት (4 ሴሚስተር)', '2 Years (4 Semesters)')
-                            : student.degreeTrack === '2_YEAR' || student.priorDiploma
-                            ? t('2 ዓመት (ቀድሞ ዲፕሎማ ያለው)', '2 Years (Prior Bible Diploma)')
-                            : t('3 ዓመት መደበኛ (5-6 ሴሚስተር)', '3 Years Regular (5–6 Semesters)')
-                        }`}
-                  </span>
-                </p>
-                {student.graduationStatus === 'DROPPED_OUT' && (
-                  <p>
-                    <span className="text-slate-500 font-normal">{t('የትምህርት ሁኔታ:', 'Enrollment Status:')}</span>{' '}
-                    <span className="font-black text-rose-800 bg-rose-50 px-2 py-0.5 rounded border border-rose-300">
-                      ⚠️ {t('ትምህርት ያቋረጠ (Dropped Out)', 'Dropped Out')}
-                      {student.droppedOutDate ? ` — ${student.droppedOutDate}` : ''}
-                    </span>
-                  </p>
-                )}
-                <p>
-                  <span className="text-slate-500 font-normal">{t('የትምህርት ዘመን:', 'Academic Year:')}</span>{' '}
-                  <span className="font-bold text-slate-900">{formatCalendarYear(selectedYear, lang)}</span>
-                </p>
-                <p>
-                  <span className="text-slate-500 font-normal">{t('ሴሚስተር:', 'Semester:')}</span>{' '}
-                  <span className="font-bold text-slate-900">{formatSemester(selectedSemester, lang)}</span>
-                </p>
-              </div>
-            </div>
-
-          {/* Courses & Grades Table */}
-          <table className="w-full text-xs text-left border-collapse border border-slate-400 mb-6">
-            <thead className="bg-slate-200 text-slate-900 font-bold uppercase">
-              <tr>
-                <th className="border border-slate-400 p-2.5 text-center w-12">{t('ተ.ቁ', '#')}</th>
-                <th className="border border-slate-400 p-2.5">{t('የኮርስ ስም (Course Title)', 'Course Title')}</th>
-                <th className="border border-slate-400 p-2.5 text-center w-24">{t('ቀን / ሰሌዳ', 'Schedule')}</th>
-                <th className="border border-slate-400 p-2.5 text-center w-20">{t('ክሬዲት', 'Credits')}</th>
-                <th className="border border-slate-400 p-2.5 text-center w-20">{t('ውጤት (100%)', 'Score (100%)')}</th>
-                <th className="border border-slate-400 p-2.5 text-center w-20">{t('ፊደል', 'Grade')}</th>
-                <th className="border border-slate-400 p-2.5 text-center w-24">{t('Grade Point', 'Grade Point')}</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-300">
-              {courseRows.map((row) => (
-                <tr key={row.course.id}>
-                  <td className="border border-slate-400 p-2 text-center font-mono">{row.index}</td>
-                  <td className="border border-slate-400 p-2 font-bold text-slate-900">{formatCourseTitle(row.course.name, lang)}</td>
-                  <td className="border border-slate-400 p-2 text-center text-[10px] text-slate-700">{formatSchedule(row.course.schedule, lang)}</td>
-                  <td className="border border-slate-400 p-2 text-center font-mono font-semibold">{row.course.credits}</td>
-                  <td className="border border-slate-400 p-2 text-center font-mono font-bold">{row.total}</td>
-                  <td className="border border-slate-400 p-2 text-center font-black text-slate-950">{row.letter}</td>
-                  <td className="border border-slate-400 p-2 text-center font-mono font-semibold">{row.points}</td>
-                </tr>
-              ))}
-            </tbody>
-            <tfoot>
-              <tr className="bg-slate-100 font-bold">
-                <td colSpan={3} className="border border-slate-400 p-2.5 text-right font-bold">
-                  {t('ጠቅላላ ድምር (Total Credits & Quality Points):', 'Total Credits & Quality Points:')}
-                </td>
-                <td className="border border-slate-400 p-2.5 text-center font-mono text-sm">
-                  {gradedCoursesCount > 0 ? gradedCredits : totalCredits}
-                </td>
-                <td className="border border-slate-400 p-2.5 text-center font-mono">-</td>
-                <td className="border border-slate-400 p-2.5 text-center">-</td>
-                <td className="border border-slate-400 p-2.5 text-center font-mono text-sm">{totalGradePoints.toFixed(2)}</td>
-              </tr>
-              <tr className={`font-black ${isBwMode ? 'bg-slate-200 text-black' : 'bg-amber-50/80 text-slate-950'}`}>
-                <td colSpan={6} className="border border-slate-400 p-3 text-right text-sm">
-                  {t('የሴሚስተሩ የውጤት አማካይ (Semester Grade Point Average - GPA):', 'Semester Grade Point Average (GPA):')}
-                </td>
-                <td className={`border border-slate-400 p-3 text-center font-mono text-base ${isBwMode ? 'bg-white text-black font-black' : 'text-amber-900 bg-amber-100'}`}>
-                  {gradedCoursesCount > 0 ? gpa : '—'}
-                </td>
-              </tr>
-            </tfoot>
-          </table>
-
-          {/* Grading System Reference Legend */}
-          <div className="border border-slate-300 rounded-xl p-3 mb-8 bg-slate-50 text-[10px] text-slate-700 avoid-break">
-            <div className="flex items-center justify-between mb-1.5 border-b border-slate-200 pb-1">
-              <span className="font-bold text-slate-900">{t('ይፋዊ የ13-ደረጃ ውጤት መስፈርት (Official 13-Tier Grading Scale):', 'Official 13-Tier Grading Scale:')}</span>
-              <span className="text-[9px] text-slate-500 font-medium">{t('13ቱም የውጤት ደረጃዎች (ከ A+ እስከ F)', 'All 13 Grade Levels (A+ to F)')}</span>
-            </div>
-            <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-7 lg:grid-cols-13 gap-1.5 text-[9px]">
-              {OFFICIAL_GRADING_SCALE.map((tier) => (
-                <div key={tier.letter} className="bg-white px-1.5 py-1 rounded border border-slate-200 text-center shadow-2xs">
-                  <span className="font-black text-slate-900 block">{tier.letter}</span>
-                  <span className="text-slate-600 font-mono text-[8.5px] block">{tier.min}%–{tier.max}%</span>
-                  <span className="text-slate-500 font-bold text-[8.5px] block">
-                    {tier.points === 3.7 ? '3.7' : tier.points.toFixed(2)}
-                  </span>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          {/* Official Signatures & Stamp */}
-          <div className="relative pt-6 border-t-2 border-slate-300 max-w-2xl mx-auto avoid-break">
-            {/* Optional Official Stamp inserted if enabled by Dean or Admin */}
-            {officialConfig?.showStamp && (
-              <div className="absolute left-1/2 -top-4 transform -translate-x-1/2 flex flex-col items-center pointer-events-none opacity-95 z-10">
-                <img
-                  src={
-                    officialConfig.useChurchLogoAsStamp
-                      ? churchLogo || CHURCH_LOGO
-                      : officialConfig.stampImage || churchLogo || CHURCH_LOGO
-                  }
-                  alt={t('ማኅተም', 'Official Seal')}
-                  className={`w-32 h-32 sm:w-36 sm:h-36 object-contain drop-shadow-sm select-none ${
-                    isBwMode ? 'filter grayscale contrast-125' : ''
-                  }`}
-                />
-              </div>
-            )}
-
-            <div className="grid grid-cols-2 gap-12 text-xs font-semibold">
-              {/* Registrar Signature Block */}
-              <div className="text-center space-y-2 flex flex-col items-center">
-                <p className="text-slate-800 font-bold">
-                  {officialConfig?.registrarTitle || t('የሪጅስተራል ስምና ፊርማ (Registrar Signature)', 'Registrar Name & Signature')}
-                </p>
-
-                <div className="h-14 flex items-end justify-center w-full">
-                  {officialConfig?.showRegistrarSignature && officialConfig.registrarSignatureImage ? (
-                    <img
-                      src={officialConfig.registrarSignatureImage}
-                      alt={t('የሪጅስተራል ፊርማ', 'Registrar Signature')}
-                      className="max-h-14 max-w-full object-contain filter drop-shadow-xs"
-                    />
-                  ) : (
-                    <div className="h-4"></div>
-                  )}
-                </div>
-
-                <div className="border-b border-slate-900 w-3/4 mx-auto"></div>
-                {officialConfig?.showRegistrarSignature && officialConfig.registrarName && (
-                  <p className="text-[11px] font-bold text-slate-900">{officialConfig.registrarName}</p>
-                )}
-                <p className="text-[10px] text-slate-500">{t('ቀን: _________________', 'Date: _________________')}</p>
-              </div>
-
-              {/* Academic Dean Signature Block */}
-              <div className="text-center space-y-2 flex flex-col items-center">
-                <p className="text-slate-800 font-bold">
-                  {officialConfig?.deanTitle || t('የዋና ዲን ስምና ፊርማ (Academic Dean Signature)', 'Academic Dean Name & Signature')}
-                </p>
-
-                <div className="h-14 flex items-end justify-center w-full">
-                  {officialConfig?.showDeanSignature && officialConfig.deanSignatureImage ? (
-                    <img
-                      src={officialConfig.deanSignatureImage}
-                      alt={t('የዋና ዲን ፊርማ', 'Academic Dean Signature')}
-                      className="max-h-14 max-w-full object-contain filter drop-shadow-xs"
-                    />
-                  ) : (
-                    <div className="h-4"></div>
-                  )}
-                </div>
-
-                <div className="border-b border-slate-900 w-3/4 mx-auto"></div>
-                {officialConfig?.showDeanSignature && officialConfig.deanName && (
-                  <p className="text-[11px] font-bold text-slate-900">{officialConfig.deanName}</p>
-                )}
-                <p className="text-[10px] text-slate-500">{t('ቀን: _________________', 'Date: _________________')}</p>
-              </div>
-            </div>
-          </div>
+            student={student}
+            semesters={displayedSemesters}
+            currentYear={currentYear}
+            churchLogo={churchLogo}
+            officialConfig={officialConfig}
+            isBwMode={isBwMode}
+            docLang={docLang}
+            orientation={orientation}
+            graduationDate={graduationDate}
+            textSizeLevel={textSizeLevel}
+            logoSizeLevel={logoSizeLevel}
+            stampSizeLevel={stampSizeLevel}
+            showStamp={showStamp}
+            documentSubtitleAm={documentSubtitleAm}
+            documentSubtitleEn={documentSubtitleEn}
+          />
         </div>
       </div>
     </div>
-  </div>
-);
+  );
 };

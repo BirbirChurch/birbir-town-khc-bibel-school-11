@@ -666,12 +666,32 @@ export async function queryPortalAiSearch(payload: {
   try {
     const resp = await fetch('/api/ai/search', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      signal: AbortSignal.timeout(35000),
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json'
+      },
+      signal: AbortSignal.timeout(40000),
       body: JSON.stringify(payload)
     });
-    const json = (await resp.json()) as PortalAiSearchResult;
-    return json;
+    const rawText = await resp.text();
+    const contentType = resp.headers.get('content-type') || '';
+    if (!contentType.includes('application/json') && rawText.trim().startsWith('<')) {
+      return {
+        ok: false,
+        error:
+          payload.lang === 'en'
+            ? `AI Search API returned an unexpected HTML page (HTTP ${resp.status}). Please refresh or ensure the backend server is running.`
+            : `የAI ፍለጋ ሰርቨር መልስ (HTTP ${resp.status}) በJSON ፋንታ HTML መልሷል። እባክዎ ገጹን ያድሱ ወይም ሰርቨሩ መጀመሩን ያረጋግጡ።`
+      };
+    }
+    try {
+      return JSON.parse(rawText) as PortalAiSearchResult;
+    } catch {
+      return {
+        ok: false,
+        error: `Invalid response from AI Search endpoint (HTTP ${resp.status})`
+      };
+    }
   } catch (err: unknown) {
     return {
       ok: false,

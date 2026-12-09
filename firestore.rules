@@ -480,6 +480,132 @@ service cloud.firestore {
       allow delete: if isValidId(submissionId);
     }
 
+    function isValidLibraryBook(data, bookId) {
+      return data is map
+        && data.keys().hasAll([
+          'id', 'accessionNo', 'callNumber', 'category', 'title', 'author',
+          'language', 'format', 'shelfLocation', 'totalCopies', 'availableCopies',
+          'status', 'addedBy', 'createdAtIso', 'createdAtMs', 'updatedAtIso', 'updatedAtMs'
+        ])
+        && data.keys().hasOnly([
+          'id', 'accessionNo', 'callNumber', 'deweyCode', 'lcClass', 'category',
+          'title', 'titleEn', 'subtitle', 'author', 'coAuthors', 'publisher',
+          'publicationYear', 'edition', 'isbn', 'language', 'pages', 'format',
+          'shelfLocation', 'totalCopies', 'availableCopies', 'status', 'condition',
+          'subjects', 'description', 'resourceUrl', 'donorOrSource', 'acquiredDate',
+          'courseTags', 'addedBy', 'createdAtIso', 'createdAtMs', 'updatedAtIso', 'updatedAtMs'
+        ])
+        && data.id is string && data.id == bookId && data.id.size() > 0 && data.id.size() <= 128
+        && data.accessionNo is string && data.accessionNo.size() > 0 && data.accessionNo.size() <= 64
+        && data.callNumber is string && data.callNumber.size() > 0 && data.callNumber.size() <= 80
+        && (!('deweyCode' in data) || data.deweyCode == null || (data.deweyCode is string && data.deweyCode.size() <= 32))
+        && (!('lcClass' in data) || data.lcClass == null || (data.lcClass is string && data.lcClass.size() <= 32))
+        && data.category in [
+          'BIBLICAL_TEXTS', 'OLD_TESTAMENT', 'NEW_TESTAMENT', 'HERMENEUTICS',
+          'COMMENTARIES_REFERENCE', 'SYSTEMATIC_THEOLOGY', 'BIBLICAL_LANGUAGES',
+          'CHURCH_HISTORY', 'PASTORAL_HOMILETICS', 'MISSIONS_EVANGELISM',
+          'CHRISTIAN_ED_LEADERSHIP', 'APOLOGETICS_ETHICS', 'DEVOTIONAL_GENERAL'
+        ]
+        && data.title is string && data.title.size() > 0 && data.title.size() <= 240
+        && (!('titleEn' in data) || data.titleEn == null || (data.titleEn is string && data.titleEn.size() <= 240))
+        && (!('subtitle' in data) || data.subtitle == null || (data.subtitle is string && data.subtitle.size() <= 240))
+        && data.author is string && data.author.size() > 0 && data.author.size() <= 200
+        && (!('coAuthors' in data) || data.coAuthors == null || (data.coAuthors is string && data.coAuthors.size() <= 200))
+        && (!('publisher' in data) || data.publisher == null || (data.publisher is string && data.publisher.size() <= 160))
+        && (!('publicationYear' in data) || data.publicationYear == null || (data.publicationYear is string && data.publicationYear.size() <= 16))
+        && (!('edition' in data) || data.edition == null || (data.edition is string && data.edition.size() <= 64))
+        && (!('isbn' in data) || data.isbn == null || (data.isbn is string && data.isbn.size() <= 32))
+        && data.language in ['am', 'en', 'gz', 'el', 'he', 'multi']
+        && (!('pages' in data) || data.pages == null || (data.pages is number && data.pages >= 0 && data.pages <= 50000))
+        && data.format in ['HARDCOVER', 'PAPERBACK', 'REFERENCE_ONLY', 'DIGITAL_PDF', 'AUDIO']
+        && data.shelfLocation is string && data.shelfLocation.size() > 0 && data.shelfLocation.size() <= 80
+        && data.totalCopies is number && data.totalCopies >= 0 && data.totalCopies <= 10000
+        && data.availableCopies is number && data.availableCopies >= 0 && data.availableCopies <= data.totalCopies
+        && data.status in ['AVAILABLE', 'CHECKED_OUT', 'REFERENCE_ONLY', 'RESERVED', 'ARCHIVED']
+        && (!('condition' in data) || data.condition == null || data.condition in ['NEW', 'GOOD', 'FAIR', 'NEEDS_REPAIR'])
+        && (!('subjects' in data) || data.subjects == null || (
+          data.subjects is list
+          && data.subjects.size() <= 10
+          && (data.subjects.size() == 0 || (data.subjects[0] is string && data.subjects[0].size() <= 80))
+        ))
+        && (!('description' in data) || data.description == null || (data.description is string && data.description.size() <= 1200))
+        && (!('resourceUrl' in data) || data.resourceUrl == null || (data.resourceUrl is string && data.resourceUrl.size() <= 500))
+        && (!('donorOrSource' in data) || data.donorOrSource == null || (data.donorOrSource is string && data.donorOrSource.size() <= 160))
+        && (!('acquiredDate' in data) || data.acquiredDate == null || (data.acquiredDate is string && data.acquiredDate.size() <= 32))
+        && (!('courseTags' in data) || data.courseTags == null || (data.courseTags is string && data.courseTags.size() <= 120))
+        && data.addedBy is string && data.addedBy.size() <= 120
+        && data.createdAtIso is string && data.createdAtIso.size() <= 64
+        && data.createdAtMs is number && data.createdAtMs > 0
+        && data.updatedAtIso is string && data.updatedAtIso.size() <= 64
+        && data.updatedAtMs is number && data.updatedAtMs > 0;
+    }
+
+    function isValidLibraryLoan(data, loanId) {
+      return data is map
+        && data.keys().hasAll([
+          'id', 'bookId', 'accessionNo', 'callNumber', 'bookTitle',
+          'borrowerType', 'borrowerId', 'borrowerName', 'borrowedAtDate',
+          'dueDate', 'status', 'issuedBy', 'createdAtIso', 'createdAtMs', 'updatedAtIso', 'updatedAtMs'
+        ])
+        && data.keys().hasOnly([
+          'id', 'bookId', 'accessionNo', 'callNumber', 'bookTitle',
+          'borrowerType', 'borrowerId', 'borrowerCode', 'borrowerName', 'program',
+          'borrowerPhone', 'borrowedAtDate', 'dueDate', 'returnedAtDate', 'status',
+          'notes', 'issuedBy', 'returnedTo', 'createdAtIso', 'createdAtMs', 'updatedAtIso', 'updatedAtMs'
+        ])
+        && data.id is string && data.id == loanId && data.id.size() > 0 && data.id.size() <= 128
+        && data.bookId is string && data.bookId.size() > 0 && data.bookId.size() <= 128
+        && data.accessionNo is string && data.accessionNo.size() > 0 && data.accessionNo.size() <= 64
+        && data.callNumber is string && data.callNumber.size() > 0 && data.callNumber.size() <= 80
+        && data.bookTitle is string && data.bookTitle.size() > 0 && data.bookTitle.size() <= 240
+        && data.borrowerType in ['STUDENT', 'TEACHER', 'STAFF']
+        && data.borrowerId is string && data.borrowerId.size() > 0 && data.borrowerId.size() <= 128
+        && (!('borrowerCode' in data) || data.borrowerCode == null || (data.borrowerCode is string && data.borrowerCode.size() <= 64))
+        && data.borrowerName is string && data.borrowerName.size() > 0 && data.borrowerName.size() <= 160
+        && (!('program' in data) || data.program == null || data.program in ['Degree', 'Diploma'])
+        && (!('borrowerPhone' in data) || data.borrowerPhone == null || (data.borrowerPhone is string && data.borrowerPhone.size() <= 32))
+        && data.borrowedAtDate is string && data.borrowedAtDate.size() > 0 && data.borrowedAtDate.size() <= 32
+        && data.dueDate is string && data.dueDate.size() > 0 && data.dueDate.size() <= 32
+        && (!('returnedAtDate' in data) || data.returnedAtDate == null || (data.returnedAtDate is string && data.returnedAtDate.size() <= 32))
+        && data.status in ['BORROWED', 'RETURNED', 'OVERDUE']
+        && (!('notes' in data) || data.notes == null || (data.notes is string && data.notes.size() <= 400))
+        && data.issuedBy is string && data.issuedBy.size() <= 120
+        && (!('returnedTo' in data) || data.returnedTo == null || (data.returnedTo is string && data.returnedTo.size() <= 120))
+        && data.createdAtIso is string && data.createdAtIso.size() <= 64
+        && data.createdAtMs is number && data.createdAtMs > 0
+        && data.updatedAtIso is string && data.updatedAtIso.size() <= 64
+        && data.updatedAtMs is number && data.updatedAtMs > 0;
+    }
+
+    // Bible School Library catalog books (Dewey 220-299 & LC BS/BR/BT/BV/BX standards)
+    match /library_books/{bookId} {
+      allow list: if true;
+      allow get: if isValidId(bookId);
+      allow create: if isValidId(bookId)
+        && isValidLibraryBook(incoming(), bookId);
+      allow update: if isValidId(bookId)
+        && isValidLibraryBook(incoming(), bookId)
+        && incoming().id == existing().id
+        && incoming().createdAtMs == existing().createdAtMs
+        && incoming().createdAtIso == existing().createdAtIso;
+      allow delete: if isValidId(bookId);
+    }
+
+    // Bible School Library circulation records (issue & return logs)
+    match /library_loans/{loanId} {
+      allow list: if true;
+      allow get: if isValidId(loanId);
+      allow create: if isValidId(loanId)
+        && isValidLibraryLoan(incoming(), loanId);
+      allow update: if isValidId(loanId)
+        && isValidLibraryLoan(incoming(), loanId)
+        && incoming().id == existing().id
+        && incoming().bookId == existing().bookId
+        && incoming().createdAtMs == existing().createdAtMs
+        && incoming().createdAtIso == existing().createdAtIso;
+      allow delete: if isValidId(loanId);
+    }
+
     // System collections used by Birbir Town Bible School portal
     match /system_state/{document} {
       allow list: if false;

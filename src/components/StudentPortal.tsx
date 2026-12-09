@@ -31,7 +31,8 @@ import {
   ClipboardCheck,
   PlayCircle,
   RotateCcw,
-  IdCard
+  IdCard,
+  Library
 } from 'lucide-react';
 import {
   AnnouncementCategory,
@@ -40,6 +41,8 @@ import {
   ExamSubmission,
   getDefaultSemesterFee,
   GradeBreakdown,
+  LibraryBook,
+  LibraryLoan,
   OfficialSignaturesConfig,
   SchoolAnnouncement,
   SemesterReleaseConfig,
@@ -47,6 +50,7 @@ import {
   StudentFeePayment
 } from '../types.ts';
 import { StudentExamRunnerModal } from './StudentExamRunnerModal.tsx';
+import { LibraryManager } from './LibraryManager.tsx';
 import { TelegramStudentBotStatus } from '../utils/clientContext.ts';
 import { makeStudentFeePaymentId } from '../services/firebaseSync.ts';
 import {
@@ -109,6 +113,8 @@ interface StudentPortalProps {
     updatedBreakdown: GradeBreakdown
   ) => void;
   showNotify?: (msg: string, type?: 'success' | 'error' | 'warning' | 'info') => void;
+  libraryBooks?: LibraryBook[];
+  libraryLoans?: LibraryLoan[];
 }
 
 export const StudentPortal: React.FC<StudentPortalProps> = ({
@@ -139,9 +145,12 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   courseExams = [],
   examSubmissions = [],
   onExamSubmissionComplete,
-  showNotify
+  showNotify,
+  libraryBooks = [],
+  libraryLoans = []
 }) => {
   const { lang, t } = useLanguage();
+  const [studentPortalMode, setStudentPortalMode] = useState<'academics' | 'library'>('academics');
   const [showGraduationTranscript, setShowGraduationTranscript] = useState(false);
   const [adminProgramFilter, setAdminProgramFilter] = useState<'ALL' | 'Diploma' | 'Degree'>('ALL');
   const [adminSearchTerm, setAdminSearchTerm] = useState('');
@@ -1020,6 +1029,65 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
         </div>
       </div>
 
+      {/* Portal Mode Switcher: Academics vs Bible School Library */}
+      <div className="bg-white p-2 rounded-2xl border border-slate-200/80 shadow-xs flex flex-wrap items-center justify-between gap-2 no-print">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setStudentPortalMode('academics')}
+            className={`min-h-[42px] px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-all cursor-pointer ${
+              studentPortalMode === 'academics'
+                ? 'bg-emerald-800 text-white shadow-xs'
+                : 'text-slate-700 hover:bg-slate-100'
+            }`}
+          >
+            <GraduationCap className="w-4 h-4 shrink-0" />
+            <span>{t('ውጤት፣ ፈተና እና ማስታወቂያ', 'Academics, Exams & Notices')}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setStudentPortalMode('library')}
+            className={`min-h-[42px] px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-all cursor-pointer ${
+              studentPortalMode === 'library'
+                ? 'bg-amber-700 text-white shadow-xs'
+                : 'text-slate-700 hover:bg-slate-100'
+            }`}
+          >
+            <Library className="w-4 h-4 shrink-0" />
+            <span>{t('የትምህርት ቤቱ ላይብረሪ', 'Bible School Library')} ({libraryBooks.length})</span>
+            {libraryLoans.filter((l) => l.status !== 'RETURNED' && (l.borrowerId === student.uid || l.borrowerCode === student.id)).length > 0 && (
+              <span className="bg-amber-300 text-slate-950 text-[10px] font-black px-1.5 py-0.5 rounded-full">
+                {libraryLoans.filter((l) => l.status !== 'RETURNED' && (l.borrowerId === student.uid || l.borrowerCode === student.id)).length}
+              </span>
+            )}
+          </button>
+        </div>
+        <span className="text-[11px] font-semibold text-slate-500 px-2 hidden sm:inline">
+          {t('የመጽሐፍ ቅዱስ ትምህርት ቤት መደበኛ ካታሎግና የተዋሷቸው መጽሐፍት', 'Seminary Library Catalog & Borrowed Books')}
+        </span>
+      </div>
+
+      {studentPortalMode === 'library' ? (
+        <LibraryManager
+          books={libraryBooks}
+          loans={libraryLoans}
+          students={[student]}
+          teachers={[]}
+          canManageLibrary={false}
+          currentUserName={student.name}
+          currentBorrowerId={student.uid}
+          currentBorrowerCode={student.id}
+          onSaveBook={() => {}}
+          onBatchImportBooks={() => {}}
+          onDeleteBook={() => {}}
+          onIssueLoan={() => {}}
+          onReturnLoan={() => {}}
+          onDeleteLoan={() => {}}
+          showNotify={showNotify}
+        />
+      ) : (
+        <>
+
       {/* Semester Tuition Fee Status Banner (Degree 4,000 ETB / Diploma 2,500 ETB) */}
       <div
         className={`rounded-2xl border p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs ${
@@ -1774,6 +1842,8 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
             </div>
           </div>
         </div>
+      )}
+        </>
       )}
 
       {/* Complete Consolidated Graduation Transcript Modal */}

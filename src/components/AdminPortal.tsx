@@ -54,9 +54,10 @@ import {
   MessageSquare,
   Building2,
   Wallet,
-  Megaphone
+  Megaphone,
+  Library
 } from 'lucide-react';
-import { ActiveSessionRecord, GradingScaleItem, Student, Course, GradeBreakdown, OfficialSignaturesConfig, ProgramType, SchoolAnnouncement, SemesterReleaseConfig, FailedLoginAlert, FailedLoginReason, BlockedBrowserRecord, TeacherProfile, StudentFeePayment, FinancialLedgerEntry } from '../types.ts';
+import { ActiveSessionRecord, GradingScaleItem, Student, Course, GradeBreakdown, LibraryBook, LibraryLoan, OfficialSignaturesConfig, ProgramType, SchoolAnnouncement, SemesterReleaseConfig, FailedLoginAlert, FailedLoginReason, BlockedBrowserRecord, TeacherProfile, StudentFeePayment, FinancialLedgerEntry } from '../types.ts';
 import { EmailProviderStatus, SmsProviderStatus, TelegramProviderStatus, TelegramStudentBotStatus, testTelegramStudentBot, SchoolEmailRecipient } from '../utils/clientContext.ts';
 import { OFFICIAL_GRADING_SCALE, generateTeacherKey, DEFAULT_STUDENT_PASSKEYS, generateStudentPasskey } from '../data/initialData.ts';
 import { sortStudentsByAmharicName } from '../utils/amharicSort.ts';
@@ -84,6 +85,7 @@ import { FinanceManager } from './FinanceManager.tsx';
 import { StudentAnnouncementsManager } from './StudentAnnouncementsManager.tsx';
 import { SelectiveStudentsManager } from './SelectiveStudentsManager.tsx';
 import { PortalAiSearchPanel } from './PortalAiSearchPanel.tsx';
+import { LibraryManager } from './LibraryManager.tsx';
 import {
   useLanguage,
   formatProgram,
@@ -199,6 +201,14 @@ interface AdminPortalProps {
   onDeleteAnnouncement?: (id: string) => Promise<void> | void;
   adminDisplayName?: string;
   telegramBotStatus?: TelegramStudentBotStatus;
+  libraryBooks?: LibraryBook[];
+  libraryLoans?: LibraryLoan[];
+  onSaveLibraryBook?: (book: LibraryBook) => Promise<void> | void;
+  onBatchImportLibraryBooks?: (books: LibraryBook[]) => Promise<void> | void;
+  onDeleteLibraryBook?: (bookId: string) => Promise<void> | void;
+  onIssueLibraryLoan?: (loan: LibraryLoan, updatedBook: LibraryBook) => Promise<void> | void;
+  onReturnLibraryLoan?: (loan: LibraryLoan, updatedBook?: LibraryBook) => Promise<void> | void;
+  onDeleteLibraryLoan?: (loanId: string) => Promise<void> | void;
 }
 
 export const AdminPortal: React.FC<AdminPortalProps> = ({
@@ -297,10 +307,18 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   onSaveAnnouncement,
   onDeleteAnnouncement,
   adminDisplayName = 'Super Admin',
-  telegramBotStatus
+  telegramBotStatus,
+  libraryBooks = [],
+  libraryLoans = [],
+  onSaveLibraryBook,
+  onBatchImportLibraryBooks,
+  onDeleteLibraryBook,
+  onIssueLibraryLoan,
+  onReturnLibraryLoan,
+  onDeleteLibraryLoan
 }) => {
   const { lang, t } = useLanguage();
-  const [adminTab, setAdminTab] = useState<'ai_search' | 'security' | 'academic_calendar' | 'teachers' | 'teacher_profiles' | 'courses' | 'students' | 'selective_dropouts' | 'finance' | 'announcements' | 'graduation' | 'analytics' | 'official_signatures'>('security');
+  const [adminTab, setAdminTab] = useState<'ai_search' | 'security' | 'academic_calendar' | 'teachers' | 'teacher_profiles' | 'courses' | 'students' | 'selective_dropouts' | 'finance' | 'announcements' | 'library' | 'graduation' | 'analytics' | 'official_signatures'>('security');
   const [emailModalRecipients, setEmailModalRecipients] = useState<SchoolEmailRecipient[] | null>(null);
   const [alertFilter, setAlertFilter] = useState<'all' | 'unread'>('all');
   const [isTestingStudentBot, setIsTestingStudentBot] = useState(false);
@@ -1193,6 +1211,18 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
         >
           <BarChart3 className="w-4 h-4 text-purple-600 shrink-0" />
           <span>{t('ትንተና እና ግራፍ', 'Analytics & Charts')}</span>
+        </button>
+
+        <button
+          onClick={() => setAdminTab('library')}
+          className={`py-2.5 px-3.5 sm:px-4 text-xs font-bold rounded-t-xl transition-all border-b-2 flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0 min-h-[44px] ${
+            adminTab === 'library'
+              ? 'border-amber-600 text-amber-900 bg-white shadow-xs'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
+          }`}
+        >
+          <Library className="w-4 h-4 text-amber-700 shrink-0" />
+          <span>{t('ላይብረሪ', 'Library')} ({libraryBooks.length})</span>
         </button>
 
         <button
@@ -4669,6 +4699,25 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
           onSelectPrintTranscript={onSelectPrintTranscript}
           onSelectIdCard={onSelectIdCard}
           onJumpToSection={(section) => setAdminTab(section)}
+        />
+      )}
+
+      {/* TAB: Bible School Library Catalog & Circulation */}
+      {adminTab === 'library' && (
+        <LibraryManager
+          books={libraryBooks}
+          loans={libraryLoans}
+          students={students}
+          teachers={teachers}
+          canManageLibrary={true}
+          currentUserName={adminDisplayName}
+          onSaveBook={onSaveLibraryBook || (() => {})}
+          onBatchImportBooks={onBatchImportLibraryBooks || (() => {})}
+          onDeleteBook={onDeleteLibraryBook || (() => {})}
+          onIssueLoan={onIssueLibraryLoan || (() => {})}
+          onReturnLoan={onReturnLibraryLoan || (() => {})}
+          onDeleteLoan={onDeleteLibraryLoan || (() => {})}
+          showNotify={showNotify}
         />
       )}
 

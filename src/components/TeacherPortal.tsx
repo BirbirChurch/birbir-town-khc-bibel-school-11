@@ -36,7 +36,8 @@ import {
   Bell,
   Clock,
   Pin,
-  ClipboardCheck
+  ClipboardCheck,
+  Library
 } from 'lucide-react';
 import {
   AssessmentCriterionItem,
@@ -46,6 +47,8 @@ import {
   CourseExamAnswerKey,
   ExamSubmission,
   GradeBreakdown,
+  LibraryBook,
+  LibraryLoan,
   OfficialSignaturesConfig,
   SchoolAnnouncement,
   Student,
@@ -77,6 +80,7 @@ import { BatchScoreFillModal } from './BatchScoreFillModal.tsx';
 import { TeacherExamManagerModal } from './TeacherExamManagerModal.tsx';
 import { syncGradesToFirestore } from '../services/firebaseSync.ts';
 import { TeacherGradeDesktopRow } from './GradeEntryRows.tsx';
+import { LibraryManager } from './LibraryManager.tsx';
 import {
   useLanguage,
   formatProgram,
@@ -127,6 +131,14 @@ interface TeacherPortalProps {
   onExamKeysLoaded?: (keys: Record<string, CourseExamAnswerKey>) => void;
   onExamSubmissionUpserted?: (sub: ExamSubmission) => void;
   onExamSubmissionDeleted?: (subId: string) => void;
+  libraryBooks?: LibraryBook[];
+  libraryLoans?: LibraryLoan[];
+  onSaveLibraryBook?: (book: LibraryBook) => Promise<void> | void;
+  onBatchImportLibraryBooks?: (books: LibraryBook[]) => Promise<void> | void;
+  onDeleteLibraryBook?: (bookId: string) => Promise<void> | void;
+  onIssueLibraryLoan?: (loan: LibraryLoan, updatedBook: LibraryBook) => Promise<void> | void;
+  onReturnLibraryLoan?: (loan: LibraryLoan, updatedBook?: LibraryBook) => Promise<void> | void;
+  onDeleteLibraryLoan?: (loanId: string) => Promise<void> | void;
 }
 
 export const TeacherPortal: React.FC<TeacherPortalProps> = ({
@@ -151,9 +163,18 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = ({
   onExamDeleted,
   onExamKeysLoaded,
   onExamSubmissionUpserted,
-  onExamSubmissionDeleted
+  onExamSubmissionDeleted,
+  libraryBooks = [],
+  libraryLoans = [],
+  onSaveLibraryBook,
+  onBatchImportLibraryBooks,
+  onDeleteLibraryBook,
+  onIssueLibraryLoan,
+  onReturnLibraryLoan,
+  onDeleteLibraryLoan
 }) => {
   const { lang, t } = useLanguage();
+  const [teacherMode, setTeacherMode] = useState<'gradebook' | 'library'>('gradebook');
   const isElevatedRole = userRole === 'ADMIN' || userRole === 'DEAN' || userRole === 'REGISTRAR';
   const [selectedAcademicYearFilter, setSelectedAcademicYearFilter] = useState<string>('ALL');
   const [selectedSemesterFilter, setSelectedSemesterFilter] = useState<string>('ALL');
@@ -1149,6 +1170,58 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = ({
 
   return (
     <div className="space-y-6 no-print">
+      {/* Top Mode Switcher: Gradebook vs Bible School Library */}
+      <div className="flex flex-wrap items-center justify-between gap-2 bg-white px-3 py-2 rounded-2xl border border-slate-200/80 shadow-xs">
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setTeacherMode('gradebook')}
+            className={`min-h-[40px] px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-all cursor-pointer ${
+              teacherMode === 'gradebook'
+                ? 'bg-emerald-800 text-white shadow-xs'
+                : 'text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            <GraduationCap className="w-4 h-4 shrink-0" />
+            <span>{t('ውጤትና ፈተና መቆጣጠሪያ', 'Gradebook & Exams')}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setTeacherMode('library')}
+            className={`min-h-[40px] px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-all cursor-pointer ${
+              teacherMode === 'library'
+                ? 'bg-amber-700 text-white shadow-xs'
+                : 'text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            <Library className="w-4 h-4 shrink-0" />
+            <span>{t('የትምህርት ቤቱ ላይብረሪ', 'Bible School Library')} ({libraryBooks.length})</span>
+          </button>
+        </div>
+        <span className="text-[11px] font-semibold text-slate-500 px-2 hidden sm:inline">
+          {t('በመምህራንና ተማሪዎች መጽሐፍት ማውጫ ካታሎግ', 'Seminary Library Catalog & Digital Books')}
+        </span>
+      </div>
+
+      {teacherMode === 'library' ? (
+        <LibraryManager
+          books={libraryBooks}
+          loans={libraryLoans}
+          students={students}
+          teachers={teachers}
+          canManageLibrary={Boolean(isElevatedRole)}
+          currentUserName={teacherName}
+          currentBorrowerId={teacherName}
+          onSaveBook={onSaveLibraryBook || (() => {})}
+          onBatchImportBooks={onBatchImportLibraryBooks || (() => {})}
+          onDeleteBook={onDeleteLibraryBook || (() => {})}
+          onIssueLoan={onIssueLibraryLoan || (() => {})}
+          onReturnLoan={onReturnLibraryLoan || (() => {})}
+          onDeleteLoan={onDeleteLibraryLoan || (() => {})}
+          showNotify={showNotify}
+        />
+      ) : (
+        <>
       {/* Top Banner */}
       <div className="bg-white p-4 sm:p-6 rounded-3xl shadow-sm border border-slate-200/80 flex flex-col xl:flex-row justify-between items-start xl:items-center gap-4">
         <div>
@@ -2729,6 +2802,8 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = ({
           showNotify={showNotify}
           onClose={() => setIsExamManagerOpen(false)}
         />
+      )}
+        </>
       )}
     </div>
   );

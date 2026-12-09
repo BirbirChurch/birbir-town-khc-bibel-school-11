@@ -10,7 +10,14 @@
     background-color: #f8fafc;
     color: #0f172a;
     -webkit-text-size-adjust: 100%;
+    -webkit-tap-highlight-color: rgba(6, 78, 59, 0.14);
+    min-height: 100vh;
+    min-height: 100dvh;
     overflow-x: clip;
+  }
+
+  button, a, [role="button"], input, select, textarea {
+    touch-action: manipulation;
   }
 
   /* Prevent forced dark mode on mobile devices from making text invisible */
@@ -34,8 +41,10 @@
   font-family: 'Noto Serif Ethiopic', Georgia, serif;
 }
 
-/* Smooth momentum touch scrolling for horizontal tables and tab strips */
-.overflow-x-auto {
+/* Smooth momentum touch scrolling for horizontal tables, modals, and tab strips on iOS */
+.overflow-x-auto,
+.overflow-y-auto,
+.overflow-auto {
   -webkit-overflow-scrolling: touch;
 }
 

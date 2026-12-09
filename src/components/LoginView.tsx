@@ -8,6 +8,7 @@ import { DEFAULT_TEACHER_KEYS, generateTeacherKey, DEFAULT_STUDENT_PASSKEYS, gen
 import { useLanguage, formatRole, formatStudentName } from '../utils/i18n.tsx';
 import { formatProgramPrefixedStudentId, stripProgramPrefixFromId } from '../utils/studentIdentity.ts';
 import { TelegramStudentBotStatus } from '../utils/clientContext.ts';
+import { PWAInstallButton } from './PWAInstallButton.tsx';
 
 function maskAttemptedSecret(raw: string): string {
   const s = raw.trim();
@@ -493,6 +494,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
             </div>
           )}
 
+          <PWAInstallButton variant="login-card" />
         </form>
       </div>
     </div>
